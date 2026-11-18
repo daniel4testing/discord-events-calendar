@@ -3,7 +3,7 @@
 // as a subscribe-able calendar feed (/calendar.ics), plus the static page.
 
 const DISCORD_API = "https://discord.com/api/v10";
-const CACHE_SECONDS = 300; // ask Discord at most every 5 minutes per worker instance
+const CACHE_SECONDS = 30; // ask Discord at most every 30 seconds per worker instance
 const DEFAULT_LENGTH_MINUTES = 120; // used when an event has no end time
 
 let memo = { at: 0, data: null };
