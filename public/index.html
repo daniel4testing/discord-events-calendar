@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voyages</title>
+<meta name="description" content="Upcoming voyages posted by the crew on Discord.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚓</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E6D8B8;          /* weathered chart paper */
+    --grid: rgba(43, 29, 18, 0.06);
+    --surface: #EFE4CA;
+    --ink: #2B1D12;         /* iron-gall ink */
+    --muted: #6B5640;
+    --line: #C4AF86;
+    --sea: #1F6870;         /* chart water */
+    --brass: #A87418;
+    --display: "IM Fell English", "Iowan Old Style", Georgia, serif;
+    --caps: "IM Fell English SC", "IM Fell English", Georgia, serif;
+    --body: "Alegreya Sans", "Gill Sans", "Segoe UI", system-ui, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0F1C24;        /* night watch */
+      --grid: rgba(234, 223, 198, 0.04);
+      --surface: #162831;
+      --ink: #EADFC6;
+      --muted: #A9A08C;
+      --line: #2C434D;
+      --sea: #7FC4C9;
+      --brass: #D9A845;
+      color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); font: 1.125rem/1.55 var(--body);
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 64px 64px;
+  }
+  .wrap { max-width: 52rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  a { color: var(--sea); }
+  a:focus-visible, button:focus-visible, select:focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
+
+  header {
+    display: grid; grid-template-columns: auto 1fr auto; gap: 1rem 1.25rem; align-items: center;
+    padding-bottom: 1.25rem; border-bottom: 3px double var(--ink);
+  }
+  .rose { width: 4.25rem; height: 4.25rem; color: var(--sea); }
+  h1 { font: 400 clamp(2.6rem, 8vw, 4.25rem)/0.9 var(--display); margin: 0; }
+  .tagline { margin: 0.35rem 0 0; font: italic 1.1rem/1.3 var(--display); color: var(--muted); }
+  .tz label { display: block; font-size: 0.9rem; color: var(--muted); margin-bottom: 0.25rem; }
+  select {
+    font: inherit; font-size: 0.95rem; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 3px; padding: 0.4rem 0.6rem; max-width: 14rem;
+  }
+
+  .day { margin-top: 2.75rem; }
+  .day h2 { font: 400 1.6rem/1.15 var(--caps); margin: 0 0 0.25rem; color: var(--muted); }
+  .day h2 strong { font-weight: 400; color: var(--ink); margin-right: 0.5rem; }
+
+  /* Each voyage is a log entry; the dashed line on the left is the course plotted between them */
+  .event {
+    position: relative; display: grid; grid-template-columns: 7.75rem 1fr; gap: 0 1.75rem;
+    padding: 1.1rem 0;
+  }
+  .event + .event { border-top: 1px dotted var(--line); }
+  .event::before {
+    content: ""; position: absolute; left: 8.6rem; top: 0; bottom: 0;
+    border-left: 2px dashed var(--line);
+  }
+  .event::after {
+    content: ""; position: absolute; left: calc(8.6rem - 5px); top: 1.55rem;
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--bg); border: 2px solid var(--sea);
+  }
+  .event.live::after { background: var(--brass); border-color: var(--brass); }
+
+  .time { font: 400 2.5rem/1 var(--display); text-align: right; white-space: nowrap; }
+  .time .ampm { font-size: 0.5em; margin-left: 0.15em; }
+  .time .until { display: block; font: italic 1.05rem/1.2 var(--display); color: var(--muted); margin-top: 0.35rem; }
+  .event h3 { font: 700 1.25rem/1.3 var(--body); margin: 0 0 0.3rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; font-size: 0.975rem; color: var(--muted); margin: 0; }
+  .sailing { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 700; color: var(--brass); }
+  .sailing::before {
+    content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%;
+    background: currentColor; animation: pulse 2.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { .sailing::before { animation: none; } }
+
+  .desc {
+    margin: 0.6rem 0 0; white-space: pre-line;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .desc.open { display: block; }
+  .more {
+    font: inherit; font-size: 0.95rem; color: var(--sea); background: none; border: 0;
+    padding: 0; margin-top: 0.25rem; cursor: pointer; text-decoration: underline;
+  }
+  .open-link { display: inline-block; margin-top: 0.6rem; font-size: 0.975rem; font-weight: 700; }
+
+  .status { margin-top: 2.5rem; color: var(--muted); font: italic 1.2rem/1.5 var(--display); max-width: 36rem; }
+
+  .subscribe {
+    margin-top: 3.75rem; padding: 1.6rem 1.6rem 1.8rem;
+    background: var(--surface); border: 1px solid var(--line); border-left: 6px solid var(--sea);
+  }
+  .subscribe h2 { font: 400 2.1rem/1.05 var(--display); margin: 0 0 0.5rem; }
+  .subscribe p { margin: 0; max-width: 34rem; }
+  .subscribe .note { margin-top: 0.85rem; font-size: 0.9rem; color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.1rem; }
+  .btn {
+    font: 700 0.975rem/1 var(--body); padding: 0.75rem 1rem; border-radius: 3px;
+    border: 2px solid var(--ink); color: var(--ink); background: transparent;
+    text-decoration: none; cursor: pointer;
+  }
+  .btn.primary { background: var(--sea); border-color: var(--sea); color: var(--bg); }
+
+  @media (max-width: 34rem) {
+    header { grid-template-columns: auto 1fr; }
+    .tz { grid-column: 1 / -1; }
+    .rose { width: 3.25rem; height: 3.25rem; }
+    .event { grid-template-columns: 1fr; padding-left: 1.5rem; }
+    .event::before { left: 0.3rem; }
+    .event::after { left: calc(0.3rem - 5px); top: 1.4rem; }
+    .time { text-align: left; font-size: 2rem; display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.35rem; }
+    .time .until { margin: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="rose" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="50" cy="50" r="38" fill="none" stroke="currentColor" stroke-width="0.75" stroke-dasharray="2 3"/>
+      <path d="M22 22 L50 45 L78 22 L55 50 L78 78 L50 55 L22 78 L45 50 Z" fill="none" stroke="currentColor" stroke-width="1.25"/>
+      <path d="M50 3 L57 43 L97 50 L57 57 L50 97 L43 57 L3 50 L43 43 Z" fill="currentColor" opacity="0.18"/>
+      <path d="M50 3 L57 43 L50 50 Z M97 50 L57 57 L50 50 Z M50 97 L43 57 L50 50 Z M3 50 L43 43 L50 50 Z" fill="currentColor"/>
+      <circle cx="50" cy="50" r="3" fill="currentColor"/>
+    </svg>
+    <div>
+      <h1 id="title">Voyages</h1>
+      <p class="tagline">The crew’s sailing schedule, straight from Discord</p>
+    </div>
+    <div class="tz">
+      <label for="tz">Times shown in</label>
+      <select id="tz"></select>
+    </div>
+  </header>
+
+  <main>
+    <div id="list" aria-live="polite"></div>
+    <p class="status" id="status">Reading the ship’s log…</p>
+
+    <section class="subscribe" aria-labelledby="sub-title">
+      <h2 id="sub-title">Never miss a sailing</h2>
+      <p>Add the crew calendar to your phone or computer. New voyages posted in Discord appear in it by themselves, and changes and cancellations follow.</p>
+      <div class="actions">
+        <a class="btn primary" id="sub-google" href="#">Add to Google Calendar</a>
+        <a class="btn" id="sub-webcal" href="#">Add to Apple or Outlook</a>
+        <button class="btn" id="copy" type="button">Copy calendar link</button>
+      </div>
+      <p class="note">Google Calendar checks for changes every few hours, so new voyages can take a while to appear there.</p>
+    </section>
+  </main>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const tzSelect = $("tz");
+  const list = $("list");
+  const status = $("status");
+  let data = null;
+
+  // ----- Timezone picker -----
+  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  let tz = browserTz;
+  try { tz = localStorage.getItem("tz") || browserTz; } catch (e) {}
+
+  let zones = [];
+  try { zones = Intl.supportedValuesOf("timeZone"); } catch (e) {}
+  if (!zones.includes("UTC")) zones.unshift("UTC");
+  if (!zones.includes(tz)) zones.unshift(tz);
+  for (const z of zones) {
+    const opt = document.createElement("option");
+    opt.value = z;
+    opt.textContent = z.replace(/_/g, " ");
+    tzSelect.append(opt);
+  }
+  tzSelect.value = tz;
+  tzSelect.addEventListener("change", () => {
+    tz = tzSelect.value;
+    try { localStorage.setItem("tz", tz); } catch (e) {}
+    render();
+  });
+
+  // ----- Helpers -----
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "class") node.className = v;
+      else node.setAttribute(k, v);
+    }
+    for (const c of children) if (c != null && c !== "") node.append(c);
+    return node;
+  }
+  const dayKey = (d) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const timeOf = (d) =>
+    new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(d);
+  // Big clock time with a small AM/PM, for the log column
+  function clock(d) {
+    const parts = new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit" }).formatToParts(d);
+    const node = document.createElement("span");
+    for (const part of parts) {
+      if (part.type === "dayPeriod") node.append(el("span", { class: "ampm" }, part.value));
+      else if (!(part.type === "literal" && /^\s+$/.test(part.value))) node.append(part.value);
+    }
+    return node;
+  }
+  const dateOf = (d) =>
+    new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).format(d);
+
+  // ----- Rendering -----
+  function render() {
+    if (!data) return;
+    list.replaceChildren();
+    const now = new Date();
+    const upcoming = data.events.filter((ev) => new Date(ev.end) > now);
+
+    if (!upcoming.length) {
+      status.hidden = false;
+      status.textContent = "No voyages posted yet. Post one in Discord from the server menu (Create Event) and it’ll show up here within a few minutes.";
+      return;
+    }
+    status.hidden = true;
+
+    const today = dayKey(now);
+    const tomorrow = dayKey(new Date(now.getTime() + 864e5));
+    const groups = new Map();
+    for (const ev of upcoming) {
+      const key = dayKey(new Date(ev.start));
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(ev);
+    }
+
+    for (const [key, events] of groups) {
+      const first = new Date(events[0].start);
+      const rel = key === today ? "Today" : key === tomorrow ? "Tomorrow" : "";
+      const section = el("section", { class: "day" },
+        el("h2", {}, rel ? el("strong", {}, rel) : null, dateOf(first))
+      );
+
+      for (const ev of events) {
+        const start = new Date(ev.start);
+        const end = new Date(ev.end);
+        const sameDay = dayKey(start) === dayKey(end);
+
+        const meta = el("p", { class: "meta" },
+          ev.live ? el("span", { class: "sailing" }, "Sailing now") : null,
+          ev.location ? el("span", {}, ev.location) : null,
+          ev.interested ? el("span", {}, `${ev.interested} signed on`) : null,
+          ev.recurring ? el("span", {}, "Sails regularly") : null
+        );
+
+        const body = el("div", {}, el("h3", {}, ev.name), meta);
+
+        if (ev.description) {
+          const desc = el("p", { class: "desc" }, ev.description);
+          body.append(desc);
+          if (ev.description.length > 180 || ev.description.split("\n").length > 3) {
+            const btn = el("button", { class: "more", type: "button", "aria-expanded": "false" }, "Show more");
+            btn.addEventListener("click", () => {
+              const open = desc.classList.toggle("open");
+              btn.textContent = open ? "Show less" : "Show more";
+              btn.setAttribute("aria-expanded", String(open));
+            });
+            body.append(btn);
+          }
+        }
+        body.append(el("a", { class: "open-link", href: ev.url, target: "_blank", rel: "noopener" }, "Sign on in Discord"));
+
+        const time = el("div", { class: "time" },
+          el("time", { datetime: ev.start }, clock(start)),
+          ev.hasEnd ? el("span", { class: "until" }, `until ${timeOf(end)}${sameDay ? "" : " next day"}`) : null
+        );
+
+        section.append(el("article", { class: ev.live ? "event live" : "event" }, time, body));
+      }
+      list.append(section);
+    }
+  }
+
+  async function load() {
+    try {
+      const res = await fetch("/api/events", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || `The server answered ${res.status}.`);
+      data = json;
+      document.title = data.name;
+      $("title").textContent = data.name;
+      render();
+    } catch (err) {
+      if (!data) {
+        status.hidden = false;
+        status.textContent = `The voyage list couldn’t be loaded. ${err.message}`;
+      }
+    }
+  }
+
+  // ----- Subscribe links -----
+  const icsUrl = `${location.origin}/calendar.ics`;
+  const webcalUrl = icsUrl.replace(/^https?:/, "webcal:");
+  $("sub-webcal").href = webcalUrl;
+  $("sub-google").href = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcalUrl)}`;
+  $("sub-google").target = "_blank";
+  $("sub-google").rel = "noopener";
+  $("copy").addEventListener("click", async () => {
+    const btn = $("copy");
+    try {
+      await navigator.clipboard.writeText(icsUrl);
+      btn.textContent = "Link copied";
+    } catch (e) {
+      window.prompt("Copy this calendar link:", icsUrl);
+    }
+    setTimeout(() => (btn.textContent = "Copy calendar link"), 2500);
+  });
+
+  load();
+  setInterval(load, 5 * 60 * 1000);
+})();
+</script>
+</body>
+</html>

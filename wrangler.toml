@@ -1,0 +1,17 @@
+name = "discord-events-calendar"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[vars]
+# Your Discord server ID (Discord: Settings > Advanced > Developer Mode on,
+# then right-click the server icon > Copy Server ID)
+GUILD_ID = "630846973439639553"
+# Shown as the page title and the calendar's name in people's calendar apps
+CALENDAR_NAME = "Imperial Coalition's Voyages Calendar"
+
+# The bot token is a secret, NOT stored here. Set it with:
+#   npx wrangler secret put DISCORD_BOT_TOKEN
