@@ -6,12 +6,28 @@ compatibility_date = "2025-06-01"
 directory = "./public"
 binding = "ASSETS"
 
+# Check Discord for new events every minute and announce them
+[triggers]
+crons = ["* * * * *"]
+
+# Remembers which events were already announced (Cloudflare KV)
+[[kv_namespaces]]
+binding = "ANNOUNCED"
+id = "b2e223028b674ed88a9b8463ca91bca4"
+
 [vars]
-# Your Discord server ID (Discord: Settings > Advanced > Developer Mode on,
-# then right-click the server icon > Copy Server ID)
+# Your Discord server ID
 GUILD_ID = "630846973439639553"
 # Shown as the page title and the calendar's name in people's calendar apps
-CALENDAR_NAME = "Imperial Coalition's Voyages Calendar"
+CALENDAR_NAME = "Voyages"
 
-# The bot token is a secret, NOT stored here. Set it with:
-#   npx wrangler secret put DISCORD_BOT_TOKEN
+# Channel where the bot announces new voyages (right-click the channel > Copy Channel ID).
+# Leave empty ("") to switch announcements off.
+ANNOUNCE_CHANNEL_ID = "707462081179549697"
+# Optional: a role to ping with each announcement (right-click the role > Copy Role ID). Leave "" for no ping.
+ANNOUNCE_ROLE_ID = ""
+# Optional: your site's address, added to each announcement. Leave "" to skip.
+SITE_URL = "https://voyages.ostras.net/"
+
+# The bot token is a secret, NOT stored here. It lives in Cloudflare:
+# Worker > Settings > Variables and Secrets > DISCORD_BOT_TOKEN
