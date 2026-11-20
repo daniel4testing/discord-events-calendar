@@ -3,7 +3,7 @@
 // as a subscribe-able calendar feed (/calendar.ics), plus the static page.
 
 const DISCORD_API = "https://discord.com/api/v10";
-const CACHE_SECONDS = 30; // ask Discord at most every 30 seconds per worker instance
+const CACHE_SECONDS = 60; // ask Discord at most once a minute per worker instance
 const DEFAULT_LENGTH_MINUTES = 120; // used when an event has no end time
 
 let memo = { at: 0, data: null };
@@ -38,6 +38,11 @@ export default {
     // Everything else is the static site in /public
     return env.ASSETS.fetch(request);
   },
+
+  // Runs on the schedule in wrangler.toml ([triggers] crons): announces new events
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(announceNewEvents(env));
+  },
 };
 
 async function loadEvents(env) {
@@ -52,12 +57,15 @@ async function loadEvents(env) {
   }
 }
 
-async function discord(path, env) {
+async function discord(path, env, options = {}) {
   const res = await fetch(DISCORD_API + path, {
+    method: options.method || "GET",
     headers: {
       Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
       "User-Agent": "DiscordBot (https://github.com/discord-events-calendar, 1.0)",
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
     },
+    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
   });
   if (!res.ok) throw new Error(`Discord ${path} returned ${res.status}: ${await res.text()}`);
   return res.json();
@@ -94,6 +102,7 @@ async function fetchFromDiscord(env) {
         hasEnd: Boolean(e.scheduled_end_time),
         live: e.status === 2,
         location,
+        channelId: e.channel_id || null,
         interested: typeof e.user_count === "number" ? e.user_count : null,
         recurring: Boolean(e.recurrence_rule),
         url: `https://discord.com/events/${guild}/${e.id}`,
@@ -103,6 +112,68 @@ async function fetchFromDiscord(env) {
     .sort((a, b) => a.start.localeCompare(b.start));
 
   return { name: env.CALENDAR_NAME || "Voyages", updated: new Date().toISOString(), events: list };
+}
+
+// ---------- Announcements ----------
+
+// Posts a message in ANNOUNCE_CHANNEL_ID for every event the bot hasn't announced yet.
+// The IDs already announced are kept in the ANNOUNCED KV namespace.
+async function announceNewEvents(env) {
+  if (!env.ANNOUNCE_CHANNEL_ID || !env.ANNOUNCED) return; // feature switched off
+
+  const data = await fetchFromDiscord(env);
+  memo = { at: Date.now(), data }; // the website gets the fresh list too
+
+  const currentIds = data.events.map((e) => e.id);
+  const stored = await env.ANNOUNCED.get("announced", "json");
+
+  // Very first run: remember what already exists instead of announcing all of it at once
+  if (stored === null) {
+    await env.ANNOUNCED.put("announced", JSON.stringify(currentIds));
+    return;
+  }
+
+  const seen = new Set(stored);
+  const fresh = data.events.filter((e) => !seen.has(e.id));
+
+  for (const ev of fresh) {
+    try {
+      await postAnnouncement(ev, env);
+      seen.add(ev.id);
+    } catch (err) {
+      console.error(`Couldn't announce event ${ev.id}:`, err); // retried on the next run
+    }
+  }
+
+  // Keep only events that still exist, so the list never grows forever
+  const next = currentIds.filter((id) => seen.has(id));
+  if (fresh.length || next.length !== stored.length) {
+    await env.ANNOUNCED.put("announced", JSON.stringify(next));
+  }
+}
+
+async function postAnnouncement(ev, env) {
+  const when = Math.floor(Date.parse(ev.start) / 1000);
+  const where = ev.channelId ? `<#${ev.channelId}>` : ev.location;
+  const role = env.ANNOUNCE_ROLE_ID;
+
+  const lines = [];
+  if (role) lines.push(`<@&${role}>`);
+  lines.push(`⚓ **New voyage posted: ${ev.name}**`);
+  // <t:…:F> and <t:…:R> show in each reader's own timezone, e.g. "in 3 hours"
+  lines.push(`Sets sail <t:${when}:F> (<t:${when}:R>)`);
+  if (where) lines.push(`Where: ${where}`);
+  if (env.SITE_URL) lines.push(`Full schedule: <${env.SITE_URL}>`);
+  lines.push(ev.url); // Discord turns this link into the event card with the "Interested" button
+
+  await discord(`/channels/${env.ANNOUNCE_CHANNEL_ID}/messages`, env, {
+    method: "POST",
+    body: {
+      content: lines.join("\n"),
+      // Only ever ping the role set in ANNOUNCE_ROLE_ID, never @everyone from an event name
+      allowed_mentions: { parse: [], roles: role ? [role] : [] },
+    },
+  });
 }
 
 // ---------- iCalendar (.ics) ----------
