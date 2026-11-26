@@ -16,6 +16,8 @@ binding = "ANNOUNCED"
 id = "b2e223028b674ed88a9b8463ca91bca4"
 
 [vars]
+#Bot public key for /todo feature
+DISCORD_PUBLIC_KEY = "33888e903b852bbb3419a2ef3b444f0b9a2d4cba0bf641b0dc6a6af97b050eda"
 # Your Discord server ID
 GUILD_ID = "630846973439639553"
 # Shown as the page title and the calendar's name in people's calendar apps
