@@ -1,6 +1,9 @@
 // Discord Events Calendar: a Cloudflare Worker that reads a server's
 // Scheduled Events from Discord and serves them as JSON (/api/events),
 // as a subscribe-able calendar feed (/calendar.ics), plus the static page.
+// It also answers the crew's /todo slash commands (see todo.js).
+
+import { handleInteraction, registerTodoCommands } from "./todo.js";
 
 const DISCORD_API = "https://discord.com/api/v10";
 const CACHE_SECONDS = 60; // ask Discord at most once a minute per worker instance
@@ -11,6 +14,11 @@ let memo = { at: 0, data: null };
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // Discord sends /todo commands here
+    if (url.pathname === "/interactions" && request.method === "POST") {
+      return handleInteraction(request, env);
+    }
 
     if (url.pathname === "/api/events" || url.pathname === "/calendar.ics") {
       let data;
@@ -39,9 +47,11 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  // Runs on the schedule in wrangler.toml ([triggers] crons): announces new events
+  // Runs on the schedule in wrangler.toml ([triggers] crons):
+  // announces new events and makes sure the /todo commands are registered
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(announceNewEvents(env));
+    ctx.waitUntil(registerTodoCommands(env));
   },
 };
 
