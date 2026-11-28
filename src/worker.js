@@ -15,6 +15,18 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    // Temporary server map for the revamp (delete afterwards)
+    if (url.pathname === "/api/server-map") {
+      if (!env.SERVER_MAP_KEY || url.searchParams.get("key") !== env.SERVER_MAP_KEY) {
+        return new Response("Not found", { status: 404 });
+      }
+      try {
+        return new Response(await serverMap(env), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+      } catch (err) {
+        return new Response("Couldn't build the map: " + err.message, { status: 500 });
+      }
+    }
+
     // Discord sends /todo commands here
     if (url.pathname === "/interactions" && request.method === "POST") {
       return handleInteraction(request, env);
@@ -263,4 +275,117 @@ function json(body, status = 200) {
     status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60" },
   });
+}
+
+// ---- Temporary server map (delete after the revamp) ----
+// Lists categories, channels, who can see/post where, and roles.
+
+const MAP_TYPES = { 0: "text", 2: "voice", 4: "category", 5: "announcement", 13: "stage", 15: "forum", 16: "media" };
+const MAP_VIEW = 1n << 10n;
+const MAP_SEND = 1n << 11n;
+const MAP_CONNECT = 1n << 20n;
+const MAP_KEY_PERMS = [
+  ["Administrator", 3n], ["Manage Server", 5n], ["Manage Channels", 4n], ["Manage Roles", 28n],
+  ["Manage Messages", 13n], ["Kick", 1n], ["Ban", 2n], ["Timeout", 40n],
+  ["Mention @everyone", 17n], ["Manage Events", 33n],
+];
+
+async function serverMap(env) {
+  const gid = env.GUILD_ID;
+  const get = async (path) => {
+    const res = await fetch(`https://discord.com/api/v10${path}`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+    });
+    if (!res.ok) throw new Error(`${path} returned ${res.status}: ${await res.text()}`);
+    return res.json();
+  };
+
+  const [guild, channels, roles] = await Promise.all([
+    get(`/guilds/${gid}?with_counts=true`),
+    get(`/guilds/${gid}/channels`),
+    get(`/guilds/${gid}/roles`),
+  ]);
+
+  const roleName = Object.fromEntries(roles.map((r) => [r.id, r.name]));
+  const out = [];
+
+  // Server
+  out.push(`SERVER: ${guild.name}`);
+  out.push(`Members: ~${guild.approximate_member_count} (online now: ~${guild.approximate_presence_count})`);
+  out.push(`Community mode: ${guild.features.includes("COMMUNITY") ? "ON" : "off"}`);
+  out.push(`Rules channel set: ${guild.rules_channel_id ? "yes" : "no"}`);
+  out.push(`Features: ${guild.features.join(", ") || "none"}`);
+  out.push("");
+
+  // Roles, top of the list first
+  out.push("ROLES (top to bottom)");
+  for (const r of [...roles].sort((a, b) => b.position - a.position)) {
+    const perms = BigInt(r.permissions);
+    const key = MAP_KEY_PERMS.filter(([, bit]) => perms & (1n << bit)).map(([n]) => n);
+    const tags = [];
+    if (r.managed) tags.push("bot/integration");
+    if (r.hoist) tags.push("shown separately");
+    if (r.mentionable) tags.push("mentionable");
+    const color = r.color ? ` #${r.color.toString(16).padStart(6, "0")}` : "";
+    out.push(`- ${r.name}${color}${tags.length ? ` [${tags.join(", ")}]` : ""}${key.length ? ` — ${key.join(", ")}` : ""}`);
+  }
+  out.push("");
+
+  // Access rules on a channel or category
+  const describe = (ch) => {
+    const lines = [];
+    let hidden = false;
+    for (const o of ch.permission_overwrites || []) {
+      const allow = BigInt(o.allow), deny = BigInt(o.deny);
+      const who = o.type === 0 ? (o.id === gid ? "@everyone" : `@${roleName[o.id] || o.id}`) : `one member (${o.id})`;
+      if (o.id === gid && deny & MAP_VIEW) hidden = true;
+      const bits = [];
+      if (allow & MAP_VIEW) bits.push("can see");
+      if (deny & MAP_VIEW) bits.push("hidden");
+      if (allow & MAP_SEND) bits.push("can post");
+      if (deny & MAP_SEND) bits.push("can't post");
+      if (allow & MAP_CONNECT) bits.push("can join voice");
+      if (deny & MAP_CONNECT) bits.push("can't join voice");
+      if (bits.length) lines.push(`${who}: ${bits.join(", ")}`);
+    }
+    return { hidden, lines };
+  };
+  const sameAccess = (a, b) => {
+    const norm = (c) => JSON.stringify((c.permission_overwrites || []).map((o) => [o.id, o.allow, o.deny]).sort());
+    return norm(a) === norm(b);
+  };
+  const isVoice = (c) => (c.type === 2 || c.type === 13 ? 1 : 0);
+  const byPos = (a, b) => isVoice(a) - isVoice(b) || a.position - b.position;
+
+  const printChannel = (ch, parent) => {
+    const { hidden, lines } = describe(ch);
+    const flags = [];
+    if (hidden) flags.push("PRIVATE");
+    if (ch.nsfw) flags.push("age-restricted");
+    if (ch.rate_limit_per_user) flags.push(`slowmode ${ch.rate_limit_per_user}s`);
+    const topic = ch.topic ? ` — "${ch.topic.replace(/\s+/g, " ").slice(0, 120)}"` : "";
+    out.push(`   # ${ch.name} (${MAP_TYPES[ch.type] || `type ${ch.type}`})${flags.length ? ` [${flags.join(", ")}]` : ""}${topic}`);
+    if (parent && sameAccess(ch, parent)) out.push("       access: same as category");
+    else for (const l of lines) out.push(`       ${l}`);
+  };
+
+  out.push("CHANNELS");
+  const categories = channels.filter((c) => c.type === 4).sort((a, b) => a.position - b.position);
+  const loose = channels.filter((c) => c.type !== 4 && !c.parent_id).sort(byPos);
+  if (loose.length) {
+    out.push("(no category)");
+    loose.forEach((ch) => printChannel(ch, null));
+  }
+  for (const cat of categories) {
+    const { hidden, lines } = describe(cat);
+    out.push("");
+    out.push(`📁 ${cat.name}${hidden ? " [PRIVATE]" : ""}`);
+    for (const l of lines) out.push(`   access: ${l}`);
+    const kids = channels.filter((c) => c.parent_id === cat.id).sort(byPos);
+    if (!kids.length) out.push("   (empty)");
+    kids.forEach((ch) => printChannel(ch, cat));
+  }
+  out.push("");
+  out.push(`Total: ${categories.length} categories, ${channels.length - categories.length} channels`);
+  return out.join("\n");
 }
