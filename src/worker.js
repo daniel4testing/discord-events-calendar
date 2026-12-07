@@ -18,9 +18,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // Discord sends /todo commands here
+    // Discord sends the slash commands (/todo, /notify, /voyages) here
     if (url.pathname === "/interactions" && request.method === "POST") {
-      return handleInteraction(request, env);
+      return handleInteraction(request, env, () => loadEvents(env));
     }
 
     if (url.pathname === "/api/events" || url.pathname === "/calendar.ics") {

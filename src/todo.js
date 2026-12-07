@@ -2,14 +2,16 @@
 // Discord sends every /todo command to https://<your site>/interactions.
 // The board is saved as one entry ("todo:board") in the ANNOUNCED KV namespace,
 // next to the announcement list, so no extra storage is needed.
-// It also passes /notify on to reminders.js and registers it together with /todo.
+// It also passes /notify (reminders.js) and /voyages (voyages.js) on, and
+// registers all three commands together.
 
 import { NOTIFY_COMMAND, handleNotify } from "./reminders.js";
+import { VOYAGES_COMMAND, handleVoyages } from "./voyages.js";
 
 const API = "https://discord.com/api/v10";
 const BOARD_KEY = "todo:board";
 const COMMANDS_KEY = "todo:commands-version";
-const COMMANDS_VERSION = "3"; // bump this number whenever COMMANDS below change
+const COMMANDS_VERSION = "4"; // bump this number whenever COMMANDS below change
 const KEEP_DONE = 15; // finished tasks kept on the board (older ones are cleared)
 const SHOW_DONE = 5; // finished tasks shown by /todo list
 const EPHEMERAL = 64; // message only the person who ran the command can see
@@ -38,11 +40,11 @@ const COMMANDS = [{
     { type: 1, name: "done", description: "Mark a task as finished", options: [pickTask("The finished task")] },
     { type: 1, name: "remove", description: "Delete a task (whoever posted it, or a server manager)", options: [pickTask("The task to delete")] },
   ],
-}, NOTIFY_COMMAND];
+}, NOTIFY_COMMAND, VOYAGES_COMMAND];
 
 // ---------- Entry points (called from worker.js) ----------
 
-export async function handleInteraction(request, env) {
+export async function handleInteraction(request, env, loadEvents) {
   const signature = request.headers.get("X-Signature-Ed25519");
   const timestamp = request.headers.get("X-Signature-Timestamp");
   const body = await request.text();
@@ -54,6 +56,7 @@ export async function handleInteraction(request, env) {
   const i = JSON.parse(body);
   if (i.type === 1) return reply({ type: 1 }); // Discord checking that the address works
   if (i.data?.name === "notify") return reply(await handleNotify(i, env));
+  if (i.data?.name === "voyages") return reply(await handleVoyages(i, env, loadEvents));
   if (i.data?.name !== "todo") return reply(message("I don't know that command.", true));
 
   // Only allow /todo in the channel set in TODO_CHANNEL_ID (leave it empty to allow everywhere)
@@ -81,7 +84,7 @@ export async function registerTodoCommands(env) {
     const app = await api("/applications/@me", env);
     await api(`/applications/${app.id}/guilds/${env.GUILD_ID}/commands`, env, "PUT", COMMANDS);
     await env.ANNOUNCED.put(COMMANDS_KEY, COMMANDS_VERSION);
-    console.log("Registered the /todo and /notify commands");
+    console.log("Registered the /todo, /notify and /voyages commands");
   } catch (err) {
     console.error("Couldn't register the /todo commands (will retry next minute):", err);
   }
