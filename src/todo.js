@@ -12,7 +12,7 @@ import { handleRemindButton } from "./reminders.js";
 const API = "https://discord.com/api/v10";
 const BOARD_KEY = "todo:board";
 const COMMANDS_KEY = "todo:commands-version";
-const COMMANDS_VERSION = "5"; // bump this number whenever COMMANDS below change
+const COMMANDS_VERSION = "7"; // bump this number whenever COMMANDS below change
 const KEEP_DONE = 15; // finished tasks kept on the board (older ones are cleared)
 const SHOW_DONE = 5; // finished tasks shown by /todo list
 const EPHEMERAL = 64; // message only the person who ran the command can see
@@ -64,10 +64,12 @@ export async function handleInteraction(request, env, loadEvents) {
   if (i.data?.name === "voyages") return reply(await handleVoyages(i, env, loadEvents));
   if (i.data?.name !== "todo") return reply(message("I don't know that command.", true));
 
-  // Only allow /todo in the channel set in TODO_CHANNEL_ID (leave it empty to allow everywhere)
-  if (env.TODO_CHANNEL_ID && i.channel_id !== env.TODO_CHANNEL_ID) {
+  // Only allow /todo in the channels set in TODO_CHANNEL_ID, separated by commas
+  // (e.g. "111,222"). Leave it empty to allow it everywhere. All channels share one board.
+  const todoChannels = String(env.TODO_CHANNEL_ID || "").split(",").map((c) => c.trim()).filter(Boolean);
+  if (todoChannels.length && !todoChannels.includes(i.channel_id)) {
     if (i.type === 4) return reply({ type: 8, data: { choices: [] } });
-    return reply(message(`The to-do board lives in <#${env.TODO_CHANNEL_ID}>. Use \`/todo\` there.`, true));
+    return reply(message(`The to-do board lives in ${todoChannels.map((c) => `<#${c}>`).join(" and ")}. Use \`/todo\` there.`, true));
   }
 
   try {
