@@ -6,6 +6,7 @@
 
 import { handleInteraction, registerTodoCommands } from "./todo.js";
 import { loadExternalEvents } from "./external.js";
+import { sendReminders } from "./reminders.js";
 
 const DISCORD_API = "https://discord.com/api/v10";
 const CACHE_SECONDS = 60; // ask Discord at most once a minute per worker instance
@@ -53,10 +54,10 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  // Runs on the schedule in wrangler.toml ([triggers] crons):
-  // announces new events and makes sure the /todo commands are registered
+  // Runs on the schedule in wrangler.toml ([triggers] crons): announces new events,
+  // posts reminders before voyages, and makes sure the slash commands are registered
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(announceNewEvents(env));
+    ctx.waitUntil(everyMinute(env));
     ctx.waitUntil(registerTodoCommands(env));
   },
 };
@@ -128,6 +129,19 @@ async function fetchFromDiscord(env) {
     .sort((a, b) => a.start.localeCompare(b.start));
 
   return { name: env.CALENDAR_NAME || "Voyages", updated: new Date().toISOString(), events: list };
+}
+
+async function everyMinute(env) {
+  try {
+    await announceNewEvents(env);
+  } catch (err) {
+    console.error("Announcements failed:", err);
+  }
+  try {
+    await sendReminders(env, await loadEvents(env), await loadExternalEvents());
+  } catch (err) {
+    console.error("Reminders failed:", err);
+  }
 }
 
 // ---------- Announcements ----------
