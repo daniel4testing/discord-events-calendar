@@ -12,7 +12,7 @@ import { handleRemindButton } from "./reminders.js";
 const API = "https://discord.com/api/v10";
 const BOARD_KEY = "todo:board";
 const COMMANDS_KEY = "todo:commands-version";
-const COMMANDS_VERSION = "4"; // bump this number whenever COMMANDS below change
+const COMMANDS_VERSION = "5"; // bump this number whenever COMMANDS below change
 const KEEP_DONE = 15; // finished tasks kept on the board (older ones are cleared)
 const SHOW_DONE = 5; // finished tasks shown by /todo list
 const EPHEMERAL = 64; // message only the person who ran the command can see

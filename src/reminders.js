@@ -3,6 +3,8 @@
 // - Other crews' voyages (from external.js) only get one when a manager sets it with /notify.
 // Tags in an event's name pick which roles are pinged; no tag means no ping.
 // - People who click "Remind me" on an announcement also get a DM at the same time.
+// - Blockades where our flag or a coalition flag fights get an alert automatically
+//   (the roles are pinged on the first alert of the day only).
 // Everything is kept in the ANNOUNCED KV namespace, next to the announcement list.
 
 import { loadExternalEvents } from "./external.js";
@@ -17,7 +19,24 @@ export const TAG_ROLES = {
   "[Social]": ["1576078831113207968"],
 };
 
+// Blockade alerts: our flag and our coalition's flags, as written in the blockade text
+export const WATCH_FLAGS = [
+  "Imperial Coalition",
+  "Black Flag",
+  "Crash Out",
+  "Don't Open Till Doomsday",
+  "No Bamboozles",
+  "Poor Life Decisions",
+];
+const BLOCKADE_PING_ROLES = ["889599196036997150", "835229734152831006"];
+const PING_DAY_TIMEZONE = "UTC"; // "once a day" is counted in this timezone (e.g. "Europe/Lisbon")
+const BLOCKADE_SENT_KEY = "blockade:alerted";
+const PING_DAY_KEY = "blockade:last-ping-day";
+
 const LEAD_MINUTES = 10; // how long before the start the reminder is posted
+const BLOCKADE_LEAD_MINUTES = 35; // blockades: jobbing opens 30 minutes before, so alert 5 minutes ahead of that
+const JOBBING_MINUTES = 30; // jobbing opens this long before a blockade starts
+const leadFor = (ev) => (ev?.blockade ? BLOCKADE_LEAD_MINUTES : LEAD_MINUTES);
 const SENT_KEY = "remind:sent"; // crew reminders already posted
 const DM_PREFIX = "dm:"; // "dm:<event id>:<user id>" = that person wants a DM for that voyage
 const DM_PER_RUN = 20; // DMs sent per minute at most (Cloudflare limits requests per run); the rest go next minute
@@ -34,7 +53,7 @@ export const NOTIFY_COMMAND = {
   type: 1,
   default_member_permissions: String(1 << 5), // only shown to people who can Manage Server
   options: [
-    { type: 1, name: "add", description: `Post a reminder ${LEAD_MINUTES} minutes before another crew's voyage`,
+    { type: 1, name: "add", description: `Reminder before another crew's voyage (${LEAD_MINUTES} min) or a blockade (${BLOCKADE_LEAD_MINUTES} min)`,
       options: [
         { type: 3, name: "event", description: "The voyage (start typing to search)", required: true, autocomplete: true },
         { type: 8, name: "role", description: "A role to ping (tags like [SMH] in the name are pinged anyway)" },
@@ -51,7 +70,7 @@ export async function sendReminders(env, crew, external) {
   if (!env.ANNOUNCE_CHANNEL_ID || !env.ANNOUNCED) return; // feature switched off
   const now = Date.now();
   const lead = LEAD_MINUTES * 60000;
-  const due = (start) => now >= start - lead && now < start;
+  const due = (start, minutes = LEAD_MINUTES) => now >= start - minutes * 60000 && now < start;
 
   // 1. Our crew's events: automatic
   const sent = (await env.ANNOUNCED.get(SENT_KEY, "json")) || [];
@@ -82,7 +101,15 @@ export async function sendReminders(env, crew, external) {
   const keep = sent.filter((s) => s.start > now - 86400000); // forget anything older than a day
   if (sentChanged || keep.length !== sent.length) await env.ANNOUNCED.put(SENT_KEY, JSON.stringify(keep));
 
-  // 2. Other crews' voyages: only the ones set with /notify
+  // 2. Blockades with our flags in them: automatic
+  let alerted = new Set();
+  try {
+    alerted = await sendBlockadeAlerts(env, external, now, due);
+  } catch (err) {
+    console.error("Blockade alerts failed (will retry next minute):", err);
+  }
+
+  // 3. Other crews' voyages: only the ones set with /notify
   const list = await loadList(env);
   if (!list.length) return;
   const feedOk = external.sources.every((s) => s.ok);
@@ -91,6 +118,7 @@ export async function sendReminders(env, crew, external) {
   for (const n of list) {
     // Follow the voyage if its crew moved it; drop the reminder if they cancelled it
     const current = findCurrent(n, external.events);
+    if (current && alerted.has(current.id)) { listChanged = true; continue; } // the blockade alert covered it
     if (current) {
       if (current.start !== n.start || current.name !== n.name) listChanged = true;
       Object.assign(n, { id: current.id, start: current.start, name: current.name, url: current.url });
@@ -100,10 +128,11 @@ export async function sendReminders(env, crew, external) {
     }
     const start = Date.parse(n.start);
     if (now >= start) { listChanged = true; continue; } // already started (missed while offline)
-    if (due(start)) {
+    if (due(start, leadFor(current || n))) {
       try {
         const roles = [...new Set([...rolesFor(n.name), ...(n.role ? [n.role] : [])])];
-        await postReminder(env, { ...n, external: true }, roles);
+        if (current?.blockade) await postBlockadeAlert(env, [{ ev: current, fight: parseFight(current.blockade) }], roles);
+        else await postReminder(env, { ...n, external: true }, roles);
         listChanged = true;
         continue; // posted: remove it from the list
       } catch (err) {
@@ -142,6 +171,63 @@ async function postReminder(env, ev, roles) {
     allowed_mentions: { parse: [], roles },
   });
 }
+
+// ---------- Blockade alerts ----------
+
+// Returns the IDs of blockades that have had their alert (so /notify doesn't post them again)
+async function sendBlockadeAlerts(env, external, now, due) {
+  const sent = (await env.ANNOUNCED.get(BLOCKADE_SENT_KEY, "json")) || [];
+  const sentIds = new Set(sent.map((s) => s.k));
+
+  const ours = external.events
+    .filter((ev) => ev.blockade && due(Date.parse(ev.start), BLOCKADE_LEAD_MINUTES))
+    .map((ev) => ({ ev, fight: parseFight(ev.blockade) }))
+    .filter(({ fight }) => fight && (isWatched(fight.attacker) || isWatched(fight.defender)));
+  const fresh = ours.filter(({ ev }) => !sentIds.has(ev.id));
+
+  if (fresh.length) {
+    // Several blockades starting together go out as one message; roles only on the day's first
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: PING_DAY_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
+    const ping = (await env.ANNOUNCED.get(PING_DAY_KEY)) !== today;
+    await postBlockadeAlert(env, fresh, ping ? BLOCKADE_PING_ROLES : []);
+    if (ping) await env.ANNOUNCED.put(PING_DAY_KEY, today);
+    for (const { ev } of fresh) sent.push({ k: ev.id, start: Date.parse(ev.start) });
+  }
+
+  const keep = sent.filter((s) => s.start > now - 86400000);
+  if (fresh.length || keep.length !== sent.length) await env.ANNOUNCED.put(BLOCKADE_SENT_KEY, JSON.stringify(keep));
+  return new Set([...keep.map((s) => s.k), ...ours.map(({ ev }) => ev.id)]);
+}
+
+async function postBlockadeAlert(env, items, roles) {
+  const lines = [];
+  if (roles.length) lines.push(roles.map((r) => `<@&${r}>`).join(" "));
+  lines.push(items.length === 1 ? "⚔️ **Blockade coming up**" : `⚔️ **${items.length} blockades coming up**`);
+  for (const { ev, fight } of items) {
+    const when = unix(ev.start);
+    const jobbing = when - JOBBING_MINUTES * 60;
+    const side = (name) => (isWatched(name) ? `**${md(name)}**` : md(name));
+    lines.push("", `**[${md(ev.name)}](${ev.url})** · starts <t:${when}:t> (<t:${when}:R>)`);
+    if (fight) lines.push(`${side(fight.attacker)} attacking ${side(fight.defender)}`);
+    lines.push(`Jobbing opens <t:${jobbing}:t> (<t:${jobbing}:R>)`);
+  }
+  if (env.SITE_URL) lines.push("", `All blockades: <${env.SITE_URL.replace(/\/$/, "")}/#blockades>`);
+  await api(`/channels/${env.ANNOUNCE_CHANNEL_ID}/messages`, env, "POST", {
+    content: lines.join("\n").slice(0, 2000),
+    allowed_mentions: { parse: [], roles },
+  });
+}
+
+// "Blockade · (scheduled) · Black Flag attacking Ice Wyrm's Brood (Brigand King, power 2) · winning bid …"
+export function parseFight(text) {
+  const m = String(text).match(/·\s*([^·]+?)\s+attacking\s+([^·]+?)\s*(?:\([^)]*\))?\s*(?:·|$)/i);
+  return m ? { attacker: m[1].trim(), defender: m[2].trim() } : null;
+}
+
+const norm = (s) => String(s).toLowerCase().replace(/[’‘`´]/g, "'").replace(/\s+/g, " ").trim();
+const WATCHED = new Set(WATCH_FLAGS.map(norm));
+const isWatched = (name) => WATCHED.has(norm(name));
+const md = (s) => String(s).replace(/([*_~`|\\[\]])/g, "\\$1");
 
 // ---------- "Remind me" button ----------
 
@@ -270,10 +356,11 @@ async function runNotify(i, env) {
 
     const pings = [...new Set([...rolesFor(ev.name), ...(role ? [role] : [])])];
     const pingText = pings.length ? `, pinging ${pings.map((r) => `<@&${r}>`).join(" ")}` : ", without a ping";
-    const soon = Date.parse(ev.start) - Date.now() <= LEAD_MINUTES * 60000 ? " It starts very soon, so it'll go out within a minute." : "";
+    const lead = leadFor(ev);
+    const soon = Date.parse(ev.start) - Date.now() <= lead * 60000 ? " It's due already, so it'll go out within a minute." : "";
     // Mentions show as names here but don't ping anyone yet
     return message(`🔔 <@${user}> set a reminder for **${ev.name}** (${ev.source}, <t:${unix(ev.start)}:f>). ` +
-      `It'll post in <#${env.ANNOUNCE_CHANNEL_ID}> ${LEAD_MINUTES} minutes before${pingText}.${soon}`);
+      `It'll post in <#${env.ANNOUNCE_CHANNEL_ID}> ${lead} minutes before${ev.blockade ? " (5 minutes before jobbing opens)" : ""}${pingText}.${soon}`);
   }
   return message("I don't know that command.", true);
 }
