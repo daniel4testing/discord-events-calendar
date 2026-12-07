@@ -17,7 +17,7 @@ id = "b2e223028b674ed88a9b8463ca91bca4"
 
 [vars]
 #/todo new command live channel
-TODO_CHANNEL_ID = "1201242963490119771"
+TODO_CHANNEL_ID = "1201242963490119771,640084939731238922"
 #Bot public key for /todo feature
 DISCORD_PUBLIC_KEY = "33888e903b852bbb3419a2ef3b444f0b9a2d4cba0bf641b0dc6a6af97b050eda"
 # Your Discord server ID
