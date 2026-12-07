@@ -115,12 +115,27 @@
     font: 400 0.85rem/1.5 var(--caps); color: var(--brass); text-decoration: none;
     border: 1px solid currentColor; border-radius: 3px; padding: 0 0.4rem;
   }
+  /* Tabs: Voyages / Blockades */
+  .tabs { display: flex; gap: 0.25rem; margin-top: 1.5rem; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    font: 400 1.25rem/1 var(--caps); color: var(--muted); background: none; cursor: pointer;
+    border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 0.6rem 0.9rem 0.55rem;
+  }
+  .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--sea); }
+  .tabs .count { font: 700 0.8rem/1 var(--body); margin-left: 0.35rem; color: var(--muted); }
+
+  /* Blockade cards */
+  .matchup { margin: 0.15rem 0 0.35rem; font: italic 1.1rem/1.35 var(--display); }
+  .matchup .vs { font-style: normal; color: var(--brass); margin: 0 0.35rem; }
+  .event.blockade::after { border-color: var(--brass); border-radius: 2px; transform: rotate(45deg); }
+
   .filter { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; }
   .filter button {
     font: inherit; font-size: 0.95rem; color: var(--ink); background: transparent; cursor: pointer;
     border: 1px solid var(--line); border-radius: 3px; padding: 0.35rem 0.8rem;
   }
   .filter button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  [hidden] { display: none !important; }
   .ext-note { margin: 0.75rem 0 0; font-size: 0.9rem; color: var(--muted); }
 
   .status { margin-top: 2.5rem; color: var(--muted); font: italic 1.2rem/1.5 var(--display); max-width: 36rem; }
@@ -174,6 +189,10 @@
   </header>
 
   <main>
+    <div class="tabs" role="tablist" aria-label="What to show">
+      <button type="button" role="tab" id="tab-voyages" data-tab="voyages" aria-controls="list">Voyages</button>
+      <button type="button" role="tab" id="tab-blockades" data-tab="blockades" aria-controls="list">Blockades<span class="count" id="blockade-count"></span></button>
+    </div>
     <div class="filter" id="filter" role="group" aria-label="Which voyages to show" hidden>
       <button type="button" data-show="all">All voyages</button>
       <button type="button" data-show="ours">Our crew only</button>
@@ -202,6 +221,38 @@
   const list = $("list");
   const status = $("status");
   let data = null;
+
+  // ----- Tabs (the address ends in #blockades for the Blockades tab, so it can be linked) -----
+  const tabButtons = [...document.querySelectorAll(".tabs button")];
+  let tab = location.hash === "#blockades" ? "blockades" : "voyages";
+  function paintTabs() {
+    tabButtons.forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+  }
+  tabButtons.forEach((b) => {
+    b.addEventListener("click", () => {
+      tab = b.dataset.tab;
+      history.replaceState(null, "", tab === "blockades" ? "#blockades" : location.pathname + location.search);
+      paintTabs();
+      render();
+    });
+    // Left/right arrows move between tabs
+    b.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const next = tabButtons[(tabButtons.indexOf(b) + 1) % tabButtons.length];
+      next.focus();
+      next.click();
+    });
+  });
+  window.addEventListener("hashchange", () => {
+    tab = location.hash === "#blockades" ? "blockades" : "voyages";
+    paintTabs();
+    render();
+  });
+  paintTabs();
 
   // ----- All voyages / our crew only (remembered on this device) -----
   let show = "all";
@@ -272,18 +323,22 @@
   // Our events plus other crews' ones (skipping any that are the same voyage as one of ours)
   function allEvents(now) {
     const ours = data.events;
-    const external = data.external || [];
-    // Only offer the filter when there is something to filter
-    $("filter").hidden = !external.length;
+    const allExternal = (data.external || []).map((ev) => ({ ...ev, live: new Date(ev.start) <= now && now < new Date(ev.end) }));
+    const blockades = allExternal.filter((ev) => ev.blockade);
+    const external = allExternal.filter((ev) => !ev.blockade);
+
+    const upcomingBlockades = blockades.filter((ev) => new Date(ev.end) > now);
+    $("blockade-count").textContent = upcomingBlockades.length ? String(upcomingBlockades.length) : "";
+    // Only offer the filter on the Voyages tab, and only when there is something to filter
+    $("filter").hidden = tab !== "voyages" || !external.length;
     const down = (data.externalSources || []).filter((s) => !s.ok).map((s) => s.name);
     $("ext-note").hidden = !down.length;
     $("ext-note").textContent = down.length ? `${down.join(" and ")} couldn’t be reached just now, so their voyages aren’t shown.` : "";
 
+    if (tab === "blockades") return blockades;
     if (show === "ours" || !external.length) return ours;
     const taken = new Set(ours.map(sameVoyage));
-    const theirs = external
-      .filter((ev) => !taken.has(sameVoyage(ev)))
-      .map((ev) => ({ ...ev, live: new Date(ev.start) <= now && now < new Date(ev.end) }));
+    const theirs = external.filter((ev) => !taken.has(sameVoyage(ev)));
     return [...ours, ...theirs].sort((a, b) => {
       const ka = dayOf(a), kb = dayOf(b);
       if (ka !== kb) return ka < kb ? -1 : 1;
@@ -301,7 +356,9 @@
 
     if (!upcoming.length) {
       status.hidden = false;
-      status.textContent = "No voyages posted yet. Post one in Discord from the server menu (Create Event) and it’ll show up here within a few minutes.";
+      status.textContent = tab === "blockades"
+        ? "No blockades on the horizon right now. They show up here as soon as they’re posted."
+        : "No voyages posted yet. Post one in Discord from the server menu (Create Event) and it’ll show up here within a few minutes.";
       return;
     }
     status.hidden = true;
@@ -334,9 +391,11 @@
           ev.recurring ? el("span", {}, "Sails regularly") : null
         );
 
-        const body = el("div", {}, el("h3", {}, ev.name), meta);
+        const body = el("div", {}, el("h3", {}, ev.name));
+        if (ev.blockade) fillBlockade(body, ev);
+        else body.append(meta);
 
-        if (ev.description) {
+        if (ev.description && !ev.blockade) {
           const desc = el("p", { class: "desc" }, ev.description);
           body.append(desc);
           if (ev.description.length > 180 || ev.description.split("\n").length > 3) {
@@ -360,10 +419,35 @@
           ev.hasEnd ? el("span", { class: "until" }, `until ${timeOf(end)}${sameDay ? "" : " next day"}`) : null
         );
 
-        section.append(el("article", { class: ["event", ev.live && "live", ev.external && "ext"].filter(Boolean).join(" ") }, time, body));
+        section.append(el("article", { class: ["event", ev.live && "live", ev.external && "ext", ev.blockade && "blockade"].filter(Boolean).join(" ") }, time, body));
       }
       list.append(section);
     }
+  }
+
+  // "Blockade · (finished) · United Armada attacking Ice Wyrm's Brood (Brigand King, power 2) · winning bid … · skilled swabbie pay …"
+  function fillBlockade(body, ev) {
+    const parts = ev.blockade.split(/\s+·\s+/).slice(1); // drop the word "Blockade"
+    const chips = [];
+    let matchup = null;
+    for (const part of parts) {
+      const fight = part.match(/^(.+?)\s+attacking\s+(.+?)(?:\s+\(([^)]*)\))?$/i);
+      if (fight && !matchup) {
+        matchup = el("p", { class: "matchup" }, fight[1], el("span", { class: "vs", "aria-label": "attacking" }, "⚔"), fight[2]);
+        if (fight[3]) chips.push(fight[3]);
+      } else if (/^\(.*\)$/.test(part)) {
+        const state = part.slice(1, -1);
+        if (!/^(scheduled|upcoming|in progress)$/i.test(state)) chips.push(state.charAt(0).toUpperCase() + state.slice(1));
+      } else if (part) {
+        chips.push(part.charAt(0).toUpperCase() + part.slice(1));
+      }
+    }
+    if (matchup) body.append(matchup);
+    body.append(el("p", { class: "meta" },
+      ev.live ? el("span", { class: "sailing" }, "Battle under way") : null,
+      el("a", { class: "tag", href: ev.sourceSite, target: "_blank", rel: "noopener", title: `Posted on ${ev.source}` }, ev.source),
+      ...chips.map((c) => el("span", {}, c))
+    ));
   }
 
   async function load() {
