@@ -109,6 +109,20 @@
   }
   .open-link { display: inline-block; margin-top: 0.6rem; font-size: 0.975rem; font-weight: 700; }
 
+  /* Other crews' voyages: dashed brass marker and a source tag */
+  .event.ext::after { border-color: var(--brass); border-style: dashed; }
+  .tag {
+    font: 400 0.85rem/1.5 var(--caps); color: var(--brass); text-decoration: none;
+    border: 1px solid currentColor; border-radius: 3px; padding: 0 0.4rem;
+  }
+  .filter { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; }
+  .filter button {
+    font: inherit; font-size: 0.95rem; color: var(--ink); background: transparent; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 3px; padding: 0.35rem 0.8rem;
+  }
+  .filter button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .ext-note { margin: 0.75rem 0 0; font-size: 0.9rem; color: var(--muted); }
+
   .status { margin-top: 2.5rem; color: var(--muted); font: italic 1.2rem/1.5 var(--display); max-width: 36rem; }
 
   .subscribe {
@@ -160,6 +174,11 @@
   </header>
 
   <main>
+    <div class="filter" id="filter" role="group" aria-label="Which voyages to show" hidden>
+      <button type="button" data-show="all">All voyages</button>
+      <button type="button" data-show="ours">Our crew only</button>
+    </div>
+    <p class="ext-note" id="ext-note" hidden></p>
     <div id="list" aria-live="polite"></div>
     <p class="status" id="status">Reading the ship’s log…</p>
 
@@ -183,6 +202,19 @@
   const list = $("list");
   const status = $("status");
   let data = null;
+
+  // ----- All voyages / our crew only (remembered on this device) -----
+  let show = "all";
+  try { show = localStorage.getItem("show") || "all"; } catch (e) {}
+  const filterButtons = [...document.querySelectorAll("#filter button")];
+  const paintFilter = () => filterButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.show === show)));
+  filterButtons.forEach((b) => b.addEventListener("click", () => {
+    show = b.dataset.show;
+    try { localStorage.setItem("show", show); } catch (e) {}
+    paintFilter();
+    render();
+  }));
+  paintFilter();
 
   // ----- Timezone picker -----
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -230,15 +262,42 @@
     }
     return node;
   }
-  const dateOf = (d) =>
-    new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).format(d);
+  // Day heading from a "2026-12-08" key (all-day events keep their own date in every timezone)
+  const dateOfKey = (key) =>
+    new Intl.DateTimeFormat(undefined, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(`${key}T12:00:00Z`));
+  const dayOf = (ev) => (ev.allDay ? ev.start.slice(0, 10) : dayKey(new Date(ev.start)));
+  // Same name and same start minute = the same voyage posted in both places
+  const sameVoyage = (ev) => `${ev.name.trim().toLowerCase()}|${ev.start.slice(0, 16)}`;
+
+  // Our events plus other crews' ones (skipping any that are the same voyage as one of ours)
+  function allEvents(now) {
+    const ours = data.events;
+    const external = data.external || [];
+    // Only offer the filter when there is something to filter
+    $("filter").hidden = !external.length;
+    const down = (data.externalSources || []).filter((s) => !s.ok).map((s) => s.name);
+    $("ext-note").hidden = !down.length;
+    $("ext-note").textContent = down.length ? `${down.join(" and ")} couldn’t be reached just now, so their voyages aren’t shown.` : "";
+
+    if (show === "ours" || !external.length) return ours;
+    const taken = new Set(ours.map(sameVoyage));
+    const theirs = external
+      .filter((ev) => !taken.has(sameVoyage(ev)))
+      .map((ev) => ({ ...ev, live: new Date(ev.start) <= now && now < new Date(ev.end) }));
+    return [...ours, ...theirs].sort((a, b) => {
+      const ka = dayOf(a), kb = dayOf(b);
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      if (Boolean(a.allDay) !== Boolean(b.allDay)) return a.allDay ? -1 : 1;
+      return a.start.localeCompare(b.start);
+    });
+  }
 
   // ----- Rendering -----
   function render() {
     if (!data) return;
     list.replaceChildren();
     const now = new Date();
-    const upcoming = data.events.filter((ev) => new Date(ev.end) > now);
+    const upcoming = allEvents(now).filter((ev) => new Date(ev.end) > now);
 
     if (!upcoming.length) {
       status.hidden = false;
@@ -251,16 +310,15 @@
     const tomorrow = dayKey(new Date(now.getTime() + 864e5));
     const groups = new Map();
     for (const ev of upcoming) {
-      const key = dayKey(new Date(ev.start));
+      const key = dayOf(ev);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(ev);
     }
 
     for (const [key, events] of groups) {
-      const first = new Date(events[0].start);
       const rel = key === today ? "Today" : key === tomorrow ? "Tomorrow" : "";
       const section = el("section", { class: "day" },
-        el("h2", {}, rel ? el("strong", {}, rel) : null, dateOf(first))
+        el("h2", {}, rel ? el("strong", {}, rel) : null, dateOfKey(key))
       );
 
       for (const ev of events) {
@@ -270,6 +328,7 @@
 
         const meta = el("p", { class: "meta" },
           ev.live ? el("span", { class: "sailing" }, "Sailing now") : null,
+          ev.external ? el("a", { class: "tag", href: ev.sourceSite, target: "_blank", rel: "noopener", title: `Posted on ${ev.source}` }, ev.source) : null,
           ev.location ? el("span", {}, ev.location) : null,
           ev.interested ? el("span", {}, `${ev.interested} signed on`) : null,
           ev.recurring ? el("span", {}, "Sails regularly") : null
@@ -290,14 +349,18 @@
             body.append(btn);
           }
         }
-        body.append(el("a", { class: "open-link", href: ev.url, target: "_blank", rel: "noopener" }, "Sign on in Discord"));
+        const linkText = !ev.external ? "Sign on in Discord"
+          : /^https:\/\/(\w+\.)?discord\.com\//.test(ev.url) ? "View in Discord" : `View on ${ev.source}`;
+        body.append(el("a", { class: "open-link", href: ev.url, target: "_blank", rel: "noopener" }, linkText));
 
-        const time = el("div", { class: "time" },
+        const time = ev.allDay
+          ? el("div", { class: "time" }, el("span", { class: "until" }, "All day"))
+          : el("div", { class: "time" },
           el("time", { datetime: ev.start }, clock(start)),
           ev.hasEnd ? el("span", { class: "until" }, `until ${timeOf(end)}${sameDay ? "" : " next day"}`) : null
         );
 
-        section.append(el("article", { class: ev.live ? "event live" : "event" }, time, body));
+        section.append(el("article", { class: ["event", ev.live && "live", ev.external && "ext"].filter(Boolean).join(" ") }, time, body));
       }
       list.append(section);
     }
