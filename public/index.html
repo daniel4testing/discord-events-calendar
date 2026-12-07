@@ -181,6 +181,11 @@
   .legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; padding: 0.6rem 0.75rem; font-size: 0.9rem; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
   .legend .dot { display: inline-block; width: 9px; height: 9px; }
+  .stats { margin: 0; padding: 0.6rem 0.75rem; font-size: 0.95rem; color: var(--muted); border-bottom: 1px dotted var(--line); }
+  .stats:last-child { border-bottom: 0; }
+  .chip.past { opacity: 0.6; }
+  .event.past { opacity: 0.8; }
+  .sailed { font-weight: 700; color: var(--muted); }
   .empty-day { margin: 0.5rem 0 0; color: var(--muted); font: italic 1.1rem/1.5 var(--display); }
 
   /* Blockade cards */
@@ -342,6 +347,29 @@
   paintView();
   let calMonth = null; // "2026-12", the month shown in the calendar
   let calDay = null; // "2026-12-08", the day picked in the calendar
+  let calDayPicked = false; // true once someone clicks a day (otherwise the calendar picks one)
+  const HISTORY_MONTHS = 6; // past months kept by the bot
+
+  // Past voyages, fetched one month at a time only when the calendar needs them
+  const historyCache = new Map(); // "2026-11" -> list of voyages, "loading" or "error"
+  function historyFor(months) {
+    const events = [];
+    let loading = false;
+    for (const mo of months) {
+      const c = historyCache.get(mo);
+      if (c === undefined) {
+        historyCache.set(mo, "loading");
+        loading = true;
+        fetch(`/api/history?month=${mo}`)
+          .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+          .then((j) => historyCache.set(mo, j.events || []))
+          .catch(() => historyCache.set(mo, "error"))
+          .finally(render);
+      } else if (c === "loading") loading = true;
+      else if (Array.isArray(c)) events.push(...c);
+    }
+    return { events, loading, failed: months.some((mo) => historyCache.get(mo) === "error") };
+  }
 
   // ----- All voyages / our crew only (remembered on this device) -----
   let show = "all";
@@ -487,11 +515,13 @@
     const sameDay = dayKey(start) === dayKey(end);
 
     const meta = el("p", { class: "meta" },
+      ev.past ? el("span", { class: "sailed" }, "Sailed") : null,
       ev.live ? el("span", { class: "sailing" }, "Sailing now") : null,
       ev.external ? el("a", { class: "tag", href: ev.sourceSite, target: "_blank", rel: "noopener", title: `Posted on ${ev.source}` }, ev.source) : null,
       ev.location ? el("span", {}, ev.location) : null,
       ev.interested ? el("span", {}, `${ev.interested} signed on`) : null,
-      ev.recurring ? el("span", {}, "Sails regularly") : null
+      ev.recurring ? el("span", {}, "Sails regularly") : null,
+      ev.hostName && !ev.external ? el("span", {}, `Posted by ${ev.hostName}`) : null
     );
 
     const body = el("div", {}, el("h3", {}, ev.name));
@@ -513,7 +543,7 @@
     }
     const linkText = !ev.external ? "Sign on in Discord"
       : /^https:\/\/(\w+\.)?discord\.com\//.test(ev.url) ? "View in Discord" : `View on ${ev.source}`;
-    body.append(el("a", { class: "open-link", href: ev.url, target: "_blank", rel: "noopener" }, linkText));
+    if (!ev.past) body.append(el("a", { class: "open-link", href: ev.url, target: "_blank", rel: "noopener" }, linkText));
 
     const time = ev.allDay
       ? el("div", { class: "time" }, el("span", { class: "until" }, "All day"))
@@ -522,27 +552,58 @@
         ev.hasEnd ? el("span", { class: "until" }, `until ${timeOf(end)}${sameDay ? "" : " next day"}`) : null
       );
 
-    return el("article", { class: ["event", ev.live && "live", ev.external && "ext", ev.blockade && "blockade"].filter(Boolean).join(" ") }, time, body);
+    return el("article", { class: ["event", ev.past && "past", ev.live && "live", ev.external && "ext", ev.blockade && "blockade"].filter(Boolean).join(" ") }, time, body);
   }
 
   // ----- Calendar view -----
   const kindOf = (ev) => (ev.blockade ? "blockade" : ev.external ? "ext" : "ours");
   const keyFromUtc = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const shiftMonth = (month, n) => {
+    const [y, m] = month.split("-").map(Number);
+    return keyFromUtc(Date.UTC(y, m - 1 + n, 1)).slice(0, 7);
+  };
 
   function renderCalendar(events, now) {
     const today = dayKey(now);
     const thisMonth = today.slice(0, 7);
+    // Past months only exist for our crew's voyages (the Voyages tab)
+    const earliest = tab === "voyages" ? shiftMonth(thisMonth, -HISTORY_MONTHS) : thisMonth;
+    if (!calMonth || calMonth < earliest) calMonth = thisMonth;
+
+    let past = [];
+    let historyNote = "";
+    if (tab === "voyages") {
+      // This month plus its neighbours, for the days shown at the edges of the grid
+      const months = [shiftMonth(calMonth, -1), calMonth, shiftMonth(calMonth, 1)]
+        .filter((mo) => mo <= thisMonth && mo >= shiftMonth(earliest, -1));
+      const h = historyFor(months);
+      const upcomingKeys = new Set(events.map((e) => `${e.id}|${e.start}`));
+      past = h.events
+        .filter((e) => !upcomingKeys.has(`${e.id}|${e.start}`))
+        .map((e) => ({ ...e, past: true, live: false }));
+      historyNote = h.loading ? "Loading past voyages…" : h.failed ? "Past voyages couldn’t be loaded just now." : "";
+    }
+    const all = [...past, ...events];
+
     const byDay = new Map();
-    for (const ev of events) {
+    for (const ev of all) {
       const key = dayOf(ev);
       if (!byDay.has(key)) byDay.set(key, []);
       byDay.get(key).push(ev);
     }
-    if (!calMonth || calMonth < thisMonth) calMonth = thisMonth;
-    if (!calDay || calDay.slice(0, 7) !== calMonth) {
-      // Pick today, or else the first day of the month that has something on
-      const first = [...byDay.keys()].filter((k) => k.slice(0, 7) === calMonth && k >= today).sort()[0];
-      calDay = calMonth === thisMonth && (byDay.has(today) || !first) ? today : first || `${calMonth}-01`;
+    for (const list of byDay.values()) {
+      list.sort((a, b) => (Boolean(a.allDay) !== Boolean(b.allDay) ? (a.allDay ? -1 : 1) : a.start.localeCompare(b.start)));
+    }
+
+    if (!calDayPicked || !calDay || calDay.slice(0, 7) !== calMonth) {
+      // This month: today, or the next day with something on. Past months: their first voyage.
+      const inMonth = [...byDay.keys()].filter((k) => k.slice(0, 7) === calMonth).sort();
+      if (calMonth === thisMonth) {
+        const next = inMonth.find((k) => k >= today);
+        calDay = byDay.has(today) || !next ? today : next;
+      } else {
+        calDay = inMonth[0] || `${calMonth}-01`;
+      }
     }
 
     const [y, m] = calMonth.split("-").map(Number);
@@ -556,15 +617,16 @@
       const d = new Date(Date.UTC(y, m - 1 + step, 1));
       calMonth = keyFromUtc(d.getTime()).slice(0, 7);
       calDay = null;
+      calDayPicked = false;
       render();
     };
     const prev = el("button", { class: "cal-btn", type: "button", "aria-label": "Previous month" }, "◀");
-    if (calMonth <= thisMonth) prev.disabled = true; // past voyages aren't kept
+    if (calMonth <= earliest) prev.disabled = true; // the bot keeps 6 months of past voyages
     prev.addEventListener("click", () => go(-1));
     const next = el("button", { class: "cal-btn", type: "button", "aria-label": "Next month" }, "▶");
     next.addEventListener("click", () => go(1));
     const todayBtn = el("button", { class: "cal-btn", type: "button" }, "Today");
-    todayBtn.addEventListener("click", () => { calMonth = thisMonth; calDay = today; render(); });
+    todayBtn.addEventListener("click", () => { calMonth = thisMonth; calDay = today; calDayPicked = false; render(); });
 
     const grid = el("div", { class: "cal-grid" });
     for (let i = 0; i < 7; i++) {
@@ -585,7 +647,7 @@
         el("span", { class: "num" }, String(Number(key.slice(8))))
       );
       for (const ev of dayEvents.slice(0, MAX_CHIPS)) {
-        cell.append(el("span", { class: `chip ${kindOf(ev)}`, "aria-hidden": "true" },
+        cell.append(el("span", { class: `chip ${kindOf(ev)}${ev.past ? " past" : ""}`, "aria-hidden": "true" },
           el("b", {}, ev.name), el("small", {}, ev.allDay ? "All day" : timeOf(new Date(ev.start)))));
       }
       if (dayEvents.length > MAX_CHIPS) cell.append(el("span", { class: "more-n", "aria-hidden": "true" }, `+${dayEvents.length - MAX_CHIPS} more`));
@@ -598,6 +660,7 @@
       cell.addEventListener("click", () => {
         if (!inMonth) calMonth = key.slice(0, 7);
         calDay = key;
+        calDayPicked = true;
         render();
         // On phones the day's events sit under the grid: bring them into view
         if (window.matchMedia("(max-width: 40rem)").matches) {
@@ -611,6 +674,19 @@
       el("div", { class: "cal-head" }, prev, el("h2", {}, monthName), todayBtn, next),
       grid
     );
+    if (tab === "voyages" && calMonth <= thisMonth) {
+      // "12 voyages sailed, 3 still to come · Most posted by Ana (5), Rui (3)"
+      const ours = all.filter((e) => !e.external && dayOf(e).slice(0, 7) === calMonth);
+      const sailed = ours.filter((e) => e.past).length;
+      const toCome = ours.filter((e) => !e.past).length;
+      const hosts = new Map();
+      for (const e of ours) if (e.hostName) hosts.set(e.hostName, (hosts.get(e.hostName) || 0) + 1);
+      const top = [...hosts].sort((a, b) => b[1] - a[1]).slice(0, 3);
+      let text = historyNote ||
+        `${sailed} voyage${sailed === 1 ? "" : "s"} sailed` + (calMonth === thisMonth && toCome ? `, ${toCome} still to come` : "") +
+        (top.length ? ` · Most posted by ${top.map(([n, c]) => `${n} (${c})`).join(", ")}` : "");
+      cal.append(el("p", { class: "stats" }, text));
+    }
     if (tab === "voyages" && events.some((ev) => ev.external)) {
       cal.append(el("p", { class: "legend" },
         el("span", {}, el("span", { class: "dot ours" }), "Our crew"),
@@ -660,6 +736,7 @@
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || `The server answered ${res.status}.`);
       data = json;
+      historyCache.delete(dayKey(new Date()).slice(0, 7)); // this month gains voyages as they finish
       document.title = data.name;
       $("title").textContent = data.name;
       render();
