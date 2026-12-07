@@ -6,7 +6,7 @@
 
 import { handleInteraction, registerTodoCommands } from "./todo.js";
 import { loadExternalEvents } from "./external.js";
-import { sendReminders } from "./reminders.js";
+import { sendReminders, remindButton } from "./reminders.js";
 
 const DISCORD_API = "https://discord.com/api/v10";
 const CACHE_SECONDS = 60; // ask Discord at most once a minute per worker instance
@@ -202,6 +202,7 @@ async function postAnnouncement(ev, env) {
       content: lines.join("\n"),
       // Only ever ping the role set in ANNOUNCE_ROLE_ID, never @everyone from an event name
       allowed_mentions: { parse: [], roles: role ? [role] : [] },
+      components: [remindButton(ev.id)], // the "Remind me" button
     },
   });
 }

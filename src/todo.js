@@ -7,6 +7,7 @@
 
 import { NOTIFY_COMMAND, handleNotify } from "./reminders.js";
 import { VOYAGES_COMMAND, handleVoyages } from "./voyages.js";
+import { handleRemindButton } from "./reminders.js";
 
 const API = "https://discord.com/api/v10";
 const BOARD_KEY = "todo:board";
@@ -55,6 +56,10 @@ export async function handleInteraction(request, env, loadEvents) {
 
   const i = JSON.parse(body);
   if (i.type === 1) return reply({ type: 1 }); // Discord checking that the address works
+  // "Remind me" button under an announcement
+  if (i.type === 3 && String(i.data?.custom_id || "").startsWith("remind:")) {
+    return reply(await handleRemindButton(i, env, loadEvents));
+  }
   if (i.data?.name === "notify") return reply(await handleNotify(i, env));
   if (i.data?.name === "voyages") return reply(await handleVoyages(i, env, loadEvents));
   if (i.data?.name !== "todo") return reply(message("I don't know that command.", true));

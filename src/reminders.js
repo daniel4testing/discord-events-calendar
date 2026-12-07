@@ -2,6 +2,7 @@
 // - Our crew's Discord events get a reminder automatically.
 // - Other crews' voyages (from external.js) only get one when a manager sets it with /notify.
 // Tags in an event's name pick which roles are pinged; no tag means no ping.
+// - People who click "Remind me" on an announcement also get a DM at the same time.
 // Everything is kept in the ANNOUNCED KV namespace, next to the announcement list.
 
 import { loadExternalEvents } from "./external.js";
@@ -18,6 +19,9 @@ export const TAG_ROLES = {
 
 const LEAD_MINUTES = 10; // how long before the start the reminder is posted
 const SENT_KEY = "remind:sent"; // crew reminders already posted
+const DM_PREFIX = "dm:"; // "dm:<event id>:<user id>" = that person wants a DM for that voyage
+const DM_PER_RUN = 20; // DMs sent per minute at most (Cloudflare limits requests per run); the rest go next minute
+const DM_LATE_MINUTES = 5; // still send a DM up to 5 minutes after the start (e.g. after a hiccup)
 const NOTIFY_KEY = "notify:list"; // reminders set with /notify
 const EPHEMERAL = 64;
 const MANAGER = (1n << 3n) | (1n << 5n); // Administrator or Manage Server
@@ -55,6 +59,14 @@ export async function sendReminders(env, crew, external) {
   let sentChanged = false;
   for (const ev of crew.events) {
     const start = Date.parse(ev.start);
+    // DMs for people who clicked "Remind me"
+    if (now >= start - lead && now < start + DM_LATE_MINUTES * 60000) {
+      try {
+        await sendDMs(env, ev);
+      } catch (err) {
+        console.error(`Couldn't send the DMs for ${ev.id} (will retry next minute):`, err);
+      }
+    }
     // The start time is part of the key, so each date of a repeating event gets its own reminder
     const k = `${ev.id}|${ev.start}`;
     if (ev.live || !due(start) || sentKeys.has(k)) continue;
@@ -129,6 +141,73 @@ async function postReminder(env, ev, roles) {
     // Only ever ping the roles picked above, never @everyone from an event name
     allowed_mentions: { parse: [], roles },
   });
+}
+
+// ---------- "Remind me" button ----------
+
+// The button added under each new-voyage announcement (worker.js)
+export function remindButton(eventId) {
+  return {
+    type: 1,
+    components: [{ type: 2, style: 2, label: "Remind me", emoji: { name: "🔔" }, custom_id: `remind:${eventId}` }],
+  };
+}
+
+// Someone clicked "Remind me": turn their DM on, or off if it was already on
+export async function handleRemindButton(i, env, loadEvents) {
+  const user = (i.member?.user || i.user).id;
+  const id = String(i.data.custom_id).slice("remind:".length);
+  try {
+    const ev = (await loadEvents()).events.find((e) => e.id === id);
+    if (!ev) return message("That voyage isn't on the schedule any more.", true);
+    const key = `${DM_PREFIX}${id}:${user}`;
+    const when = unix(ev.start);
+
+    if (await env.ANNOUNCED.get(key)) {
+      await env.ANNOUNCED.delete(key);
+      return message(`🔕 Okay, no DM for **${ev.name}**.`, true);
+    }
+    if (Date.parse(ev.start) - Date.now() <= LEAD_MINUTES * 60000) {
+      return message(`**${ev.name}** sets sail <t:${when}:R>, so there's no time for a reminder. Hop aboard!`, true);
+    }
+    // Kept for 60 days at most, in case the voyage is deleted and the DM never goes out
+    await env.ANNOUNCED.put(key, "1", { expirationTtl: 60 * 86400 });
+    return message(`🔔 I'll DM you ${LEAD_MINUTES} minutes before **${ev.name}** (<t:${when}:f>).
+` +
+      `Changed your mind? Click **Remind me** again to cancel.`, true);
+  } catch (err) {
+    console.error("Remind me failed:", err);
+    return message("Something went wrong saving your reminder. Try again in a moment.", true);
+  }
+}
+
+async function sendDMs(env, ev) {
+  const prefix = `${DM_PREFIX}${ev.id}:`;
+  const { keys } = await env.ANNOUNCED.list({ prefix });
+  if (!keys.length) return;
+  const when = unix(ev.start);
+  const where = ev.channelId ? `<#${ev.channelId}>` : ev.location;
+  const content = [
+    `⏰ **${ev.name}** sets sail at <t:${when}:t> (<t:${when}:R>)`,
+    ...(where ? [`Where: ${where}`] : []),
+    ev.url,
+    "-# You asked for this with the Remind me button.",
+  ].join("\n");
+
+  for (const { name } of keys.slice(0, DM_PER_RUN)) {
+    const user = name.slice(prefix.length);
+    try {
+      const dm = await api("/users/@me/channels", env, "POST", { recipient_id: user });
+      await api(`/channels/${dm.id}/messages`, env, "POST", { content, allowed_mentions: { parse: [] } });
+    } catch (err) {
+      // 50007 = they don't accept DMs from the bot: nothing to retry. Anything else: try next minute
+      if (!/"code":\s*50007/.test(err.message)) {
+        console.error(`Couldn't DM ${user} about ${ev.id}:`, err.message);
+        continue;
+      }
+    }
+    await env.ANNOUNCED.delete(name);
+  }
 }
 
 // ---------- /notify ----------
