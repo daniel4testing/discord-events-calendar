@@ -1,68 +1,180 @@
-# Discord Events Calendar
+# Voyages: crew calendar and Discord bot
 
-A small website that lists your Discord server's upcoming **Events** and gives people a calendar link to subscribe to, so the events show up in Google Calendar, Apple Calendar or Outlook and stay updated.
+The crew's sailing schedule website (**voyages.ostras.net**) and the Discord bot behind it, in one Cloudflare Worker.
 
-It runs as a Cloudflare Worker (free tier is plenty). There is no database and no bot process to keep online: the worker asks Discord's API for the server's events, at most every 5 minutes.
+It reads the Discord server's **Events** and shows them on a Puzzle Pirates–themed page, gives people a calendar link to subscribe to, and runs a bot that announces voyages, posts reminders, alerts the coalition about blockades and answers a few slash commands.
+
+There is no server to keep online. Cloudflare runs the Worker when someone opens the site, when Discord sends a command, and once every minute on a schedule.
+
+---
+
+## What it does
+
+### The website
+
+- **Voyages tab.** Upcoming crew voyages from Discord, plus other crews' voyages from the Voyager calendar (voyages.alagesia.dev), marked with a "Voyager" tag. Each visitor can switch to **Our crew only**.
+- **Blockades tab.** Blockades taken from the Voyager feed (any of their events whose description starts with "Blockade"), showing attacker ⚔ defender, bid and pay. The link `voyages.ostras.net/#blockades` opens straight on this tab.
+- **List or Calendar view.** A switch at the right of the tabs. The calendar shows a month at a time, with dots instead of names on phones. Tapping a day lists its events.
+- **Past months.** On the Voyages tab, the calendar goes back 6 months. Past voyages show as "Sailed", and each month has a summary line (voyages sailed, who posted the most).
+- **Timezone picker.** Times are shown in the visitor's timezone, and they can pick another one.
+- **Calendar subscription.** Buttons to add the crew calendar to Google, Apple or Outlook. Only crew voyages go into it, never other crews' events or blockades.
+
+### The bot, automatically (every minute)
+
+- **Announces new voyages** in the announcement channel and pings the announcement role. Each announcement has a 🔔 **Remind me** button.
+- **Reminds 10 minutes before each crew voyage** in the announcement channel. Tags in the event name pick which roles are pinged (see [Event tags](#event-tags-and-the-roles-they-ping)). No tag means no ping.
+- **DMs** everyone who clicked **Remind me**, 10 minutes before the start.
+- **Blockade alerts.** When our flag or a coalition flag is the attacker or defender in a blockade, it posts an alert **35 minutes before** the start (jobbing opens 30 minutes before). Blockades starting at the same time are grouped into one message. The roles are pinged only on the **first alert of the day**, to avoid spam.
+- **Keeps voyage history.** It notes each crew voyage when it finishes and keeps 6 months of them for the calendar.
+- **Registers the slash commands** with Discord whenever they change.
+
+### Slash commands
+
+| Command | Who | What it does |
+|---|---|---|
+| `/voyages` | Everyone | Lists the next 5 voyages. Only the person who asked sees the answer. The `show` option switches between our crew, all crews, or blockades. |
+| `/todo add`, `list`, `claim`, `assign`, `unclaim`, `done`, `remove` | Everyone (some actions: managers) | The crew's to-do board. Only works in the to-do channel. |
+| `/notify add`, `list`, `remove` | Managers only | Sets a reminder for another crew's voyage (10 minutes before) or a blockade (35 minutes before). Coalition blockades are already alerted automatically. |
+
+"Managers" means members with the **Administrator** or **Manage Server** permission.
+
+---
+
+## Files
 
 ```
-public/index.html   the calendar page
-src/worker.js       reads events from Discord, serves /api/events and /calendar.ics
-wrangler.toml       settings (server ID, calendar name)
+public/index.html   the website (one page: list, calendar, tabs, styles)
+src/worker.js       the main entry: website data, calendar feed, announcements, the every-minute schedule
+src/external.js     reads the Voyager calendar feed (other crews' voyages and blockades)
+src/reminders.js    10-minute reminders, Remind me DMs, blockade alerts, /notify
+src/todo.js         the /todo board, and where all slash commands arrive and get registered
+src/voyages.js      the /voyages command
+src/history.js      saves finished voyages and serves past months
+wrangler.toml       Worker settings: name, schedule, storage, settings
+package.json        project info for Cloudflare's build
 ```
 
-## What you need
+### Web addresses the Worker answers
 
-- Node.js 18 or newer
-- A free Cloudflare account
-- "Manage Server" permission on the Discord server, so you can add the bot
+| Address | What it is |
+|---|---|
+| `/` | The website |
+| `/api/events` | Upcoming voyages as data (used by the page) |
+| `/api/history?month=2026-11` | Finished crew voyages for one month (used by the calendar) |
+| `/calendar.ics` | The subscribe-able crew calendar |
+| `/interactions` | Where Discord sends slash commands and button clicks |
 
-## 1. Create the Discord bot
+---
 
-1. Go to https://discord.com/developers/applications and click **New Application**. Name it whatever you like.
-2. Open **Bot** in the left menu, click **Reset Token**, and copy the token. Keep it private; anyone with it controls the bot.
-3. Open **OAuth2 › URL Generator**. Tick the `bot` scope, then the **View Channels** permission. Open the generated link and add the bot to your server.
+## Settings
 
-The bot needs no other permissions and doesn't need any "Privileged Gateway Intents".
+### Variables and secrets
 
-## 2. Get your server ID
+These are set in the Cloudflare dashboard (Worker › **Settings** › **Variables and Secrets**) or under `[vars]` in `wrangler.toml`. Secrets are only ever set in the dashboard, never in a file on GitHub.
 
-In Discord: **User Settings › Advanced › Developer Mode** on. Then right-click your server icon › **Copy Server ID**.
+| Name | Type | What it is |
+|---|---|---|
+| `DISCORD_BOT_TOKEN` | **Secret** | The bot's token (Discord Developer Portal › your app › Bot). |
+| `DISCORD_PUBLIC_KEY` | Variable | The app's public key (Developer Portal › General Information). Used to check that commands really come from Discord. |
+| `GUILD_ID` | Variable | The Discord server's ID. |
+| `CALENDAR_NAME` | Variable | The site title and calendar name, e.g. `Voyages`. |
+| `ANNOUNCE_CHANNEL_ID` | Variable | Channel for announcements, reminders and blockade alerts. Leave it empty to switch all of those off. |
+| `ANNOUNCE_ROLE_ID` | Variable | Role pinged when a new voyage is announced. |
+| `TODO_CHANNEL_ID` | Variable | The only channel where `/todo` works. Leave it empty to allow it everywhere. |
+| `SITE_URL` | Variable | `https://voyages.ostras.net`, used for links in Discord messages. |
 
-## 3. Configure
+### Storage (KV)
 
-Edit `wrangler.toml` and set:
+The Worker uses one KV namespace, **voyages-announced**, bound as `ANNOUNCED`. Everything the bot remembers lives there:
 
-- `GUILD_ID` to your server ID
-- `CALENDAR_NAME` to the name people will see, like "Voyages" or your crew name
+| Key | What it holds |
+|---|---|
+| `announced` | Events already announced, so nothing is announced twice |
+| `todo:board` | The to-do board |
+| `todo:commands-version` | Which version of the slash commands Discord has |
+| `remind:sent` | Crew reminders already posted |
+| `dm:<event>:<user>` | One per Remind me click; deleted once the DM is sent |
+| `notify:list` | Reminders set with `/notify` |
+| `blockade:alerted` | Blockade alerts already posted |
+| `blockade:last-ping-day` | The day roles were last pinged for blockades |
+| `history:active` | Voyages seen on the last check (to notice when one finishes) |
+| `history:2026-11` | Finished voyages of that month; deletes itself after 6 months |
 
-## 4. Run it locally (optional)
+You can look at these in Cloudflare (Storage & Databases › KV › voyages-announced). Deleting `todo:commands-version` makes the bot register the slash commands again on the next minute.
 
-```bash
-npm install
-cp .dev.vars.example .dev.vars     # then paste your bot token into .dev.vars
-npm run dev
+### The schedule
+
+`wrangler.toml` has a cron trigger that runs the Worker **every minute**. Announcements, reminders, DMs, blockade alerts and history all depend on it.
+
+---
+
+## Changing things
+
+All of these are edits to one line on GitHub, followed by **Commit changes**. Cloudflare redeploys automatically.
+
+### Event tags and the roles they ping
+
+At the top of `src/reminders.js`, in `TAG_ROLES`:
+
+```js
+"[SMH]": ["1576078614192070766"],
+"[Pillage]": ["1576078748275441684"],
+"[Cadesim]": ["1576079352494424155"],
+"[KH]": ["1576078692692656230"],
+"[Social]": ["1576078831113207968"],
 ```
 
-Open http://localhost:8787.
+To add a tag, copy a line and change the tag and the role ID. A tag can ping several roles: `["111", "222"]`. Upper or lower case doesn't matter, and the tag can be anywhere in the event name.
 
-## 5. Put it online
+### Coalition flags for blockade alerts
 
-```bash
-npx wrangler login
-npx wrangler secret put DISCORD_BOT_TOKEN   # paste the token when asked
-npm run deploy
-```
+In `src/reminders.js`:
 
-Wrangler prints your site's address (something like `discord-events-calendar.yourname.workers.dev`). To use your own domain, add it in the Cloudflare dashboard under **Workers & Pages › your worker › Settings › Domains & Routes**.
+- `WATCH_FLAGS` is the list of flag names, written as they appear in blockade text.
+- `BLOCKADE_PING_ROLES` holds the roles pinged on the day's first alert.
+- `PING_DAY_TIMEZONE` sets where "a day" starts and ends (`"UTC"`, or e.g. `"Europe/Lisbon"`).
 
-## Adding events
+### Reminder timing
 
-Use Discord's own Events feature: open the server menu and choose **Create Event**. Anyone with the "Create Events" permission can do it. New events appear on the site within about 5 minutes. Cancelled and finished events drop off automatically.
+In `src/reminders.js`, `LEAD_MINUTES` (default 10) is for crew voyages, other crews' voyages and DMs. `BLOCKADE_LEAD_MINUTES` (default 35) is for blockades.
 
-## Good to know
+### Other crews' calendars
 
-- **Repeating events:** Discord only reports the next occurrence, so the site and feed show one at a time and the next appears after it ends.
-- **Google Calendar is slow to refresh subscribed calendars** (often several hours). Apple Calendar and Outlook are quicker.
-- **Events with no end time** get a 2-hour length in calendar apps. Change `DEFAULT_LENGTH_MINUTES` in `src/worker.js` if you want something else.
-- **Events in private channels** only show if the bot can see that channel.
-- **Look and feel:** colors and fonts are at the top of `public/index.html` as CSS variables, with separate values for dark mode.
+In `src/external.js`, `EXTERNAL_FEEDS` lists the calendar feeds to show. To add another crew, copy the Voyager block and change the name, the feed address (`.ics`) and the site link.
+
+### How long history is kept
+
+Change `KEEP_MONTHS` in `src/history.js` **and** `HISTORY_MONTHS` in `public/index.html` to the same number.
+
+### Slash command text or options
+
+If you change anything in a command's definition (names, descriptions, options), raise `COMMANDS_VERSION` in `src/todo.js` by one, e.g. `"5"` → `"6"`. That tells the bot to send the new version to Discord.
+
+---
+
+## Discord setup
+
+These are already done for this server, and are here in case something has to be set up again.
+
+1. **The app** (discord.com/developers/applications):
+   - Bot token → `DISCORD_BOT_TOKEN`. Public key → `DISCORD_PUBLIC_KEY`.
+   - **Interactions Endpoint URL**: `https://voyages.ostras.net/interactions`. Discord tests the address when you save, so the Worker must already be deployed.
+2. **Inviting the bot**: use the `bot` and `applications.commands` scopes, with these permissions: View Channels, Send Messages, Embed Links, and "Mention @everyone, @here, and All Roles". Or skip the last one and instead turn on **Allow anyone to @mention this role** on every role the bot pings.
+3. **Channel access**: the bot must be able to see and post in the announcement channel.
+
+---
+
+## When something isn't working
+
+- **Look at the logs first:** Cloudflare › your Worker › **Logs**. Every error the bot hits is written there.
+- **A slash command doesn't show up:** wait a minute after deploying, then press Ctrl+R in Discord. If it's still missing, delete the `todo:commands-version` key in KV.
+- **Reminders post, but nobody gets pinged:** the role isn't mentionable. See Discord setup, step 2.
+- **Someone didn't get their Remind me DM:** they have DMs from server members turned off (Discord privacy settings). The bot skips them.
+- **Discord says the Interactions Endpoint URL is invalid, or commands fail:** check that the latest `src/worker.js` and `src/todo.js` are on GitHub and the deploy succeeded.
+- **Other crews' voyages or blockades are missing:** the Voyager site may be down. The page shows a note when it can't reach them, and they come back by themselves.
+- **"429" in the logs:** Discord asked the bot to slow down. Anything skipped is retried on the next minute.
+- **A deploy failed:** open the failed build in Cloudflare (Deployments) and read the build log. It usually points to a file uploaded to the wrong folder.
+
+## Updating files
+
+Files are edited on GitHub in the browser. Open the folder (`src` or `public`), choose **Add file › Upload files**, drag in the new version with the **same name**, and commit. Check the folder path before committing, since a file in the wrong folder is the most common cause of a broken deploy.
