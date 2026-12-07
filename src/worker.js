@@ -7,6 +7,7 @@
 import { handleInteraction, registerTodoCommands } from "./todo.js";
 import { loadExternalEvents } from "./external.js";
 import { sendReminders, remindButton } from "./reminders.js";
+import { recordHistory, getHistoryMonth } from "./history.js";
 
 const DISCORD_API = "https://discord.com/api/v10";
 const CACHE_SECONDS = 60; // ask Discord at most once a minute per worker instance
@@ -21,6 +22,18 @@ export default {
     // Discord sends the slash commands (/todo, /notify, /voyages) here
     if (url.pathname === "/interactions" && request.method === "POST") {
       return handleInteraction(request, env, () => loadEvents(env));
+    }
+
+    // Past voyages for the calendar, one month at a time: /api/history?month=2026-11
+    if (url.pathname === "/api/history") {
+      const month = url.searchParams.get("month") || "";
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "Ask for a month like ?month=2026-11." }, 400);
+      try {
+        return json({ month, events: await getHistoryMonth(env, month) });
+      } catch (err) {
+        console.error(err);
+        return json({ error: "Past voyages couldn't be loaded." }, 502);
+      }
     }
 
     if (url.pathname === "/api/events" || url.pathname === "/calendar.ics") {
@@ -121,6 +134,7 @@ async function fetchFromDiscord(env) {
         location,
         channelId: e.channel_id || null,
         interested: typeof e.user_count === "number" ? e.user_count : null,
+        hostName: e.creator?.global_name || e.creator?.username || null, // who posted the event
         recurring: Boolean(e.recurrence_rule),
         url: `https://discord.com/events/${guild}/${e.id}`,
         image: e.image ? `https://cdn.discordapp.com/guild-events/${e.id}/${e.image}.png?size=512` : null,
@@ -141,6 +155,11 @@ async function everyMinute(env) {
     await sendReminders(env, await loadEvents(env), await loadExternalEvents());
   } catch (err) {
     console.error("Reminders failed:", err);
+  }
+  try {
+    await recordHistory(env, await loadEvents(env));
+  } catch (err) {
+    console.error("History failed:", err);
   }
 }
 
