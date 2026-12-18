@@ -8,46 +8,37 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚓</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,700;1,400&family=Alegreya+SC&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bree+Serif&display=swap" rel="stylesheet">
 <style>
+  /* The Calm look (Dec 2026): the same colours, type and shapes as Barnacle 1.6 */
   :root {
-    --bg: #E6D8B8;          /* weathered chart paper */
-    --grid: rgba(43, 29, 18, 0.06);
-    --surface: #EFE4CA;
-    --ink: #2B1D12;         /* iron-gall ink */
-    --muted: #6B5640;
-    --line: #C4AF86;
-    --sea: #1F6870;         /* chart water */
-    --brass: #A87418;
-    --blood: #9A3B2C;       /* blockades */
-    --display: "Alegreya", "Iowan Old Style", Georgia, serif;
-    --caps: "Alegreya SC", "Alegreya", Georgia, serif;
-    --body: "Alegreya Sans", "Gill Sans", "Segoe UI", system-ui, sans-serif;
-    color-scheme: light;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0F1C24;        /* night watch */
-      --grid: rgba(234, 223, 198, 0.04);
-      --surface: #162831;
-      --ink: #EADFC6;
-      --muted: #A9A08C;
-      --line: #2C434D;
-      --sea: #7FC4C9;
-      --brass: #D9A845;
-      --blood: #E08A74;
-      color-scheme: dark;
-    }
+    --bg: #142f3d;          /* harbor */
+    --grid: rgba(230, 236, 238, 0.04);
+    --surface: #1b3d4f;     /* deck: cards */
+    --well: #0f2633;        /* deck-2: header, wells */
+    --ink: #e6ecee;         /* parchment */
+    --muted: #9fb3bb;       /* salt */
+    --line: #2b5670;        /* rule */
+    --sea: #a9c9e6;         /* links */
+    --brass: #d1b82a;       /* gold: active, our crew */
+    --sun: #f0d64a;         /* headings */
+    --navy: #022158;        /* text on gold */
+    --frame: #7f7442;       /* card frames */
+    --edge: #3a2f0c;
+    --blood: #ef8a72;       /* blockades */
+    --attacker: #ef8a72;    /* blockade roles: red attacker, green defender, purple Brigand King */
+    --defender: #8fc79a;
+    --king: #c99be6;
+    --display: "Bree Serif", Georgia, serif;
+    --caps: "Bree Serif", Georgia, serif;
+    --body: Tahoma, Verdana, "Segoe UI", system-ui, sans-serif;
+    color-scheme: dark;
   }
 
   * { box-sizing: border-box; }
   body {
-    margin: 0; color: var(--ink); font: 1.125rem/1.55 var(--body);
+    margin: 0; color: var(--ink); font: 1rem/1.55 var(--body);
     background-color: var(--bg);
-    background-image:
-      linear-gradient(var(--grid) 1px, transparent 1px),
-      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-    background-size: 64px 64px;
   }
   .wrap { max-width: 52rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
   a { color: var(--sea); }
@@ -192,6 +183,64 @@
   .matchup { margin: 0.15rem 0 0.35rem; font: italic 1.1rem/1.35 var(--display); }
   .matchup .vs { font-style: normal; color: var(--brass); margin: 0 0.35rem; }
   .event.blockade::after { border-color: var(--brass); border-radius: 2px; transform: rotate(45deg); }
+  .matchup strong { font-style: normal; }
+  .score { border-collapse: collapse; margin: 0.35rem 0 0.4rem; font-size: 0.95rem; }
+  .score th, .score td { text-align: left; padding: 0.15rem 0.9rem 0.15rem 0; }
+  .score th { font-weight: 400; color: var(--muted); font-size: 0.85rem; }
+  .score td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .score .role { color: var(--muted); font-size: 0.85rem; }
+  .score tr.watched td { font-weight: 700; }
+  .phase { font-weight: 700; }
+  .phase.round { color: var(--blood); }
+
+  /* Blockade roles: a small box, red attacker, green defender, purple Brigand King */
+  .role-tag {
+    display: inline-block; font: 700 0.72rem/1 var(--body); letter-spacing: 0.04em; text-transform: uppercase;
+    padding: 0.22rem 0.4rem; border: 1.5px solid currentColor; border-radius: 3px; vertical-align: 0.12em; margin-right: 0.35rem;
+  }
+  .role-tag.attacker { color: var(--attacker); }
+  .role-tag.defender { color: var(--defender); }
+  .role-tag.brigand_king { color: var(--king); }
+  .sides { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; margin: 0.2rem 0 0.1rem; }
+  .side { min-width: 0; overflow-wrap: anywhere; }
+  .side .role-tag { white-space: nowrap; }
+  .side.watched .fname { font-weight: 700; }
+  .side .pts { font-variant-numeric: tabular-nums; color: var(--muted); margin-left: 0.3rem; white-space: nowrap; }
+  .sides .vs { color: var(--brass); }
+
+  /* Blockades tab: a list of blockades that open and close */
+  .blk-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; margin: 1.5rem 0 0; color: var(--muted); font-size: 0.95rem; }
+  .blk-tools button { font: inherit; color: var(--sea); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; margin-left: 1rem; }
+  .blk { position: relative; }
+  .blk-head {
+    display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer;
+  }
+  .blk-line1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.7rem; }
+  .blk-chev { display: inline-block; width: 1rem; color: var(--muted); transition: transform 0.15s; }
+  .blk.open .blk-chev { transform: rotate(90deg); }
+  .blk-island { font: 600 1.25rem/1.2 var(--display); }
+  .blk-when { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .ally {
+    font: 700 0.75rem/1 var(--body); letter-spacing: 0.04em; text-transform: uppercase; color: var(--bg); background: var(--brass);
+    padding: 0.25rem 0.45rem; border-radius: 3px;
+  }
+  .pill { font-size: 0.9rem; font-weight: 700; color: var(--muted); }
+  .pill.round { color: var(--blood); }
+  .pill.round::before { content: "● "; }
+  .blk-body { margin: 0.4rem 0 0 1.7rem; }
+  .blk:not(.open) .blk-body { display: none; }
+  .blk-head .sides { margin-left: 1.7rem; }
+  .blk.done { opacity: 0.85; }
+  @media (max-width: 560px) {
+    .score .role-tag { display: none; } /* the line above already says who's who */
+    .blk-body, .blk-head .sides { margin-left: 0.2rem; }
+  }
+
+  .blk.list { padding: 0.85rem 0.9rem 0.9rem; border-bottom: 1px dotted var(--line); border-left: 4px solid transparent; }
+  .blk.list.ours { border-left-color: var(--brass); background: color-mix(in srgb, var(--brass) 9%, transparent); }
+  .blk.list.round { border-left-color: var(--blood); }
+  .blk.list.ours.round { border-left-color: var(--brass); }
+
 
   .filter { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.5rem; }
   .filter button {
@@ -239,6 +288,99 @@
     .event::after { left: calc(0.3rem - 5px); top: 1.4rem; }
     .time { text-align: left; font-size: 2rem; display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.35rem; }
     .time .until { margin: 0; }
+  }
+
+  /* ---------- Calm look: shapes (cards, pills, gold frames), after the base rules above ---------- */
+  .wrap { padding-top: 0; }
+  header {
+    margin: 0 -1.25rem; padding: 1rem 1.25rem; background: var(--well);
+    border-bottom: 2px solid var(--brass); border-radius: 0 0 10px 10px;
+  }
+  .rose { width: 3.2rem; height: 3.2rem; color: var(--brass); }
+  h1 { font: 400 clamp(2rem, 6vw, 2.8rem)/1 var(--display); color: var(--ink); }
+  .tagline { font: 0.95rem/1.4 var(--body); font-style: normal; color: var(--muted); }
+  select { background: var(--surface); border-color: var(--line); border-radius: 8px; color: var(--ink); }
+
+  /* Tabs as a gold pill switch; List/Calendar and the filters as quiet pills */
+  .tabs { border-bottom: 0; gap: 0.6rem; }
+  .tabs [role="tab"] {
+    font: 700 0.95rem/1 var(--body); color: var(--muted); border: 1px solid var(--brass); border-radius: 12px;
+    margin: 0; padding: 0.55rem 1rem; background: transparent;
+  }
+  .tabs [role="tab"][aria-selected="true"] { background: var(--brass); color: var(--navy); border-color: var(--brass); }
+  .tabs [role="tab"][aria-selected="true"] .count { color: var(--navy); }
+  .view-switch, .filter button { border-color: var(--line); }
+  .view-switch { border-radius: 999px; }
+  .view-switch button { color: var(--muted); }
+  .view-switch button[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+  .filter button { border-radius: 999px; color: var(--muted); }
+  .filter button[aria-pressed="true"] { background: var(--line); border-color: var(--line); color: var(--ink); }
+
+  /* Days and voyages: day headings in gold-yellow, each voyage a card */
+  .day { margin-top: 2rem; }
+  .day h2 { font: 400 1.2rem/1.2 var(--display); color: var(--sun); margin-bottom: 0.6rem; }
+  .day h2 strong { color: var(--sun); }
+  .event {
+    grid-template-columns: 6.5rem 1fr; gap: 0 1.2rem; padding: 0.85rem 1rem; margin-bottom: 0.6rem;
+    background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--brass); border-radius: 10px;
+  }
+  .event + .event { border-top: 1px solid var(--line); }
+  .event::before, .event::after { display: none; }
+  .event.ext { border-left-color: var(--line); }
+  .event.blockade { border-left-color: var(--blood); }
+  .event.live { box-shadow: 0 0 0 1px var(--brass); }
+  .time { font: 400 1.7rem/1 var(--display); color: var(--ink); }
+  .time .until { font: 0.85rem/1.3 var(--body); font-style: normal; color: var(--muted); }
+  .event h3 { font: 700 1.05rem/1.3 var(--body); }
+  .meta { font-size: 0.9rem; }
+  .tag { font: 700 0.75rem/1.5 var(--body); color: var(--muted); background: var(--well); border-color: var(--line); border-radius: 999px; padding: 0.05rem 0.55rem; }
+  .sailing { color: var(--brass); }
+  .more, .blk-tools button { color: var(--sea); }
+  .empty-day, .status { font: 1rem/1.5 var(--body); font-style: normal; }
+
+  /* Calendar */
+  .cal { background: var(--surface); border: 2px solid var(--frame); box-shadow: 0 0 0 1px var(--edge); border-radius: 10px; overflow: hidden; }
+  .cal-head h2 { font: 400 1.35rem/1.1 var(--display); color: var(--sun); }
+  .cal-btn { background: var(--well); border-color: var(--line); border-radius: 8px; color: var(--ink); }
+  .cal-dow { font: 700 0.8rem/1 var(--body); }
+  .cal-day:hover { background: var(--well); }
+  .cal-day.out { background: rgba(15, 38, 51, 0.5); }
+  .cal-day.today .num { background: var(--brass); color: var(--navy); }
+  .chip { background: var(--well); border-left-color: var(--brass); }
+  .chip.ext { border-left-color: var(--line); }
+  .dot { background: var(--brass); } .dot.ext { background: var(--muted); }
+
+  /* Blockades */
+  .matchup { font: 1rem/1.35 var(--body); font-style: normal; }
+  .matchup .vs, .sides .vs { color: var(--muted); }
+  .role-tag { border-radius: 6px; border-width: 1px; background: color-mix(in srgb, currentColor 12%, transparent); }
+  .ally { background: var(--brass); color: var(--navy); border-radius: 999px; padding: 0.25rem 0.55rem; }
+  .blk-island { font: 400 1.15rem/1.2 var(--display); color: var(--ink); }
+  .blk.list {
+    margin-bottom: 0.6rem; padding: 0.85rem 1rem; background: var(--surface);
+    border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 10px;
+  }
+  .blk.list.ours { border-left-color: var(--brass); background: var(--surface); box-shadow: 0 0 0 1px var(--frame); }
+  .blk.list.round { border-left-color: var(--blood); }
+  .score th { color: var(--muted); }
+  .score td.num { color: var(--ink); }
+  .score tr.watched td { color: var(--sun); }
+
+  /* "Never miss a sailing": a gold-framed card with a gold button */
+  .subscribe {
+    background: var(--surface); border: 2px solid var(--frame); box-shadow: 0 0 0 1px var(--edge);
+    border-left: 2px solid var(--frame); border-radius: 12px;
+  }
+  .subscribe h2 { font: 400 1.6rem/1.1 var(--display); color: var(--sun); }
+  .btn { border: 1px solid #4a6878; color: #c4c7ac; border-radius: 999px; padding: 0.7rem 1.2rem; }
+  .btn:hover { background: #22465a; color: var(--ink); }
+  .btn.primary { background: var(--brass); border-color: var(--brass); color: var(--navy); box-shadow: 0 0 0 1px var(--edge); }
+  .btn.primary:hover { filter: brightness(1.08); }
+  a:focus-visible, button:focus-visible, select:focus-visible { outline-color: var(--sun); }
+
+  @media (max-width: 34rem) {
+    .event { grid-template-columns: 1fr; padding-left: 1rem; }
+    .time { font-size: 1.4rem; }
   }
 </style>
 </head>
@@ -440,11 +582,10 @@
   // Our events plus other crews' ones (skipping any that are the same voyage as one of ours)
   function allEvents(now) {
     const ours = data.events;
-    const allExternal = (data.external || []).map((ev) => ({ ...ev, live: new Date(ev.start) <= now && now < new Date(ev.end) }));
-    const blockades = allExternal.filter((ev) => ev.blockade);
-    const external = allExternal.filter((ev) => !ev.blockade);
-
-    const upcomingBlockades = blockades.filter((ev) => new Date(ev.end) > now);
+    const external = (data.external || []).map((ev) => ({ ...ev, live: new Date(ev.start) <= now && now < new Date(ev.end) }));
+    // Blockades come from the game's own blockade page (event blockades already left out)
+    const blockades = (data.blockades || []).map(blockadeEvent).sort((a, b) => a.start.localeCompare(b.start));
+    const upcomingBlockades = blockades.filter((ev) => !ev.past);
     $("blockade-count").textContent = upcomingBlockades.length ? String(upcomingBlockades.length) : "";
     // Only offer the filter on the Voyages tab, and only when there is something to filter
     $("filter").hidden = tab !== "voyages" || !external.length;
@@ -483,6 +624,7 @@
       return;
     }
     status.hidden = true;
+    if (tab === "blockades") { renderBlockades(upcoming, now); return; }
 
     const groups = new Map();
     for (const ev of upcoming) {
@@ -541,7 +683,8 @@
         body.append(btn);
       }
     }
-    const linkText = !ev.external ? "Sign on in Discord"
+    const linkText = ev.blockade ? "Open the game's blockade page"
+      : !ev.external ? "Sign on in Discord"
       : /^https:\/\/(\w+\.)?discord\.com\//.test(ev.url) ? "View in Discord" : `View on ${ev.source}`;
     if (!ev.past) body.append(el("a", { class: "open-link", href: ev.url, target: "_blank", rel: "noopener" }, linkText));
 
@@ -705,29 +848,138 @@
     list.append(panel);
   }
 
-  // "Blockade · (finished) · United Armada attacking Ice Wyrm's Brood (Brigand King, power 2) · winning bid … · skilled swabbie pay …"
-  function fillBlockade(body, ev) {
-    const parts = ev.blockade.split(/\s+·\s+/).slice(1); // drop the word "Blockade"
-    const chips = [];
-    let matchup = null;
-    for (const part of parts) {
-      const fight = part.match(/^(.+?)\s+attacking\s+(.+?)(?:\s+\(([^)]*)\))?$/i);
-      if (fight && !matchup) {
-        matchup = el("p", { class: "matchup" }, fight[1], el("span", { class: "vs", "aria-label": "attacking" }, "⚔"), fight[2]);
-        if (fight[3]) chips.push(fight[3]);
-      } else if (/^\(.*\)$/.test(part)) {
-        const state = part.slice(1, -1);
-        if (!/^(scheduled|upcoming|in progress)$/i.test(state)) chips.push(state.charAt(0).toUpperCase() + state.slice(1));
-      } else if (part) {
-        chips.push(part.charAt(0).toUpperCase() + part.slice(1));
+  // ----- Blockades (from the game's own blockade page) -----
+  const FINISHED_SHOWN_MS = 12 * 3600e3; // a finished blockade stays on the list this long, with its result
+  const LIVE_MAX_MS = 3 * 3600e3;
+  // One blockade as a card in the list and the calendar
+  function blockadeEvent(b) {
+    const done = b.phase === "done";
+    const startMs = b.start ?? (done ? b.endedAt : b.at) ?? Date.now();
+    const endMs = done ? (b.endedAt ?? startMs) + FINISHED_SHOWN_MS : startMs + LIVE_MAX_MS;
+    return {
+      id: `blk:${b.id}`, name: b.island, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(),
+      hasEnd: false, allDay: false, past: done, live: b.phase === "round" || b.phase === "break",
+      blockade: b, url: data.blockadePage,
+    };
+  }
+  const roleName = { attacker: "Attacker", defender: "Defender", brigand_king: "Brigand King" };
+  const num = (n) => Number(n).toLocaleString();
+  const at = (ms) => timeOf(new Date(ms));
+
+  // "[ATTACKER] Black Flag  ⚔  [DEFENDER] Guppy Gang", with points while a round is played
+  function sidesLine(b, withPoints) {
+    const order = { attacker: 0, defender: 1, brigand_king: 1 };
+    const teams = [...b.teams].sort((x, y) => (order[x.role] ?? 2) - (order[y.role] ?? 2));
+    const line = el("div", { class: "sides" });
+    teams.forEach((t, i) => {
+      if (i && teams[i - 1].role === "attacker" && t.role !== "attacker") line.append(el("span", { class: "vs", "aria-label": "against" }, "⚔"));
+      line.append(el("span", { class: `side${t.watched ? " watched" : ""}` },
+        el("span", { class: `role-tag ${t.role}` }, roleName[t.role] || t.role),
+        el("span", { class: "fname" }, t.name),
+        t.role === "brigand_king" && t.kingPower != null ? ` (power ${t.kingPower})` : "",
+        withPoints ? el("span", { class: "pts" }, `${num(t.points)} pts`) : null));
+    });
+    return line;
+  }
+
+  const phaseText = (b) => ({
+    upcoming: b.at ? `Starts ${at(b.at)}` : "Coming up",
+    round: `Round ${b.round} live`,
+    break: `Between rounds${b.at ? `, next at ${at(b.at)}` : ""}`,
+    done: `Ended${b.winner ? `: ${b.winner} won` : ""}`,
+  }[b.phase]);
+
+  // The details under a blockade: score table, jobbing time, bid and pay, link
+  function blockadeDetails(b) {
+    const out = [];
+    if (b.phase === "upcoming" && b.at) out.push(el("p", { class: "meta" }, el("span", {}, `Jobbing opens ${at(b.at - 30 * 60e3)}`)));
+    if (b.phase !== "upcoming") {
+      const live = b.phase === "round";
+      const head = el("tr", {}, el("th", {}, "Flag"), live ? el("th", { class: "num" }, "Points") : null, el("th", { class: "num" }, "Rounds won"));
+      const rows = b.teams.map((t) => el("tr", { class: t.watched ? "watched" : "" },
+        el("td", {}, el("span", { class: `role-tag ${t.role}` }, roleName[t.role] || t.role), t.name),
+        live ? el("td", { class: "num" }, num(t.points)) : null,
+        el("td", { class: "num" }, String(t.roundsWon))));
+      out.push(el("table", { class: "score" }, el("thead", {}, head), el("tbody", {}, ...rows)));
+      if (live && data.blockadesCheckedAt) {
+        const mins = Math.max(0, Math.round((Date.now() - data.blockadesCheckedAt) / 60e3));
+        out.push(el("p", { class: "meta" }, el("span", {}, mins < 1 ? "Score updated just now" : `Score updated ${mins} min ago`)));
       }
     }
-    if (matchup) body.append(matchup);
-    body.append(el("p", { class: "meta" },
-      ev.live ? el("span", { class: "sailing" }, "Battle under way") : null,
-      el("a", { class: "tag", href: ev.sourceSite, target: "_blank", rel: "noopener", title: `Posted on ${ev.source}` }, ev.source),
-      ...chips.map((c) => el("span", {}, c))
-    ));
+    const chips = [];
+    if (b.winningBid) chips.push(`Winning bid ${num(b.winningBid)} PoE`);
+    if (b.pay) chips.push(`Mercenary pay ${num(b.pay)}`);
+    if (b.shipBudget) chips.push(`Ship budget ${num(b.shipBudget)}`);
+    if (chips.length) out.push(el("p", { class: "meta" }, ...chips.map((c) => el("span", {}, c))));
+    if (b.phase !== "done") out.push(el("a", { class: "open-link", href: data.blockadePage, target: "_blank", rel: "noopener" }, "Open the game's blockade page"));
+    return out;
+  }
+
+  // Calendar view's day panel uses the same pieces
+  function fillBlockade(body, ev) {
+    const b = ev.blockade;
+    body.append(sidesLine(b, b.phase === "round"),
+      el("p", { class: "meta" }, el("span", { class: `phase ${b.phase}` }, phaseText(b))), ...blockadeDetails(b));
+  }
+
+  // Which blockades are open: remembered per visitor. Alliance ones start open, the rest closed.
+  const OPEN_KEY = "voyages:blockades-open";
+  let openState = {};
+  try { openState = JSON.parse(localStorage.getItem(OPEN_KEY) || "{}") || {}; } catch { openState = {}; }
+  const saveOpen = () => { try { localStorage.setItem(OPEN_KEY, JSON.stringify(openState)); } catch {} };
+  const isOpen = (b) => openState[b.id] ?? b.teams.some((t) => t.watched);
+
+  function blockadeItem(ev) {
+    const b = ev.blockade;
+    const ours = b.teams.some((t) => t.watched);
+    const open = isOpen(b);
+    const bodyId = `blk-body-${b.id}`;
+    const item = el("article", { class: ["blk", "list", ours && "ours", b.phase, open && "open"].filter(Boolean).join(" ") });
+    const head = el("button", { class: "blk-head", type: "button", "aria-expanded": String(open), "aria-controls": bodyId },
+      el("div", { class: "blk-line1" },
+        el("span", { class: "blk-chev", "aria-hidden": "true" }, "▸"),
+        el("span", { class: "blk-when" }, timeOf(new Date(ev.start))),
+        el("span", { class: "blk-island" }, b.island),
+        ours ? el("span", { class: "ally", title: "Our flag or a coalition flag fights here" }, "⚑ Alliance") : null,
+        el("span", { class: `pill ${b.phase}` }, phaseText(b))),
+      sidesLine(b, b.phase === "round"));
+    head.addEventListener("click", () => {
+      const now = !item.classList.contains("open");
+      item.classList.toggle("open", now);
+      head.setAttribute("aria-expanded", String(now));
+      openState[b.id] = now;
+      saveOpen();
+    });
+    item.append(head, el("div", { class: "blk-body", id: bodyId }, ...blockadeDetails(b)));
+    return item;
+  }
+
+  function renderBlockades(events, now) {
+    const setAll = (open) => { for (const ev of events) openState[ev.blockade.id] = open; saveOpen(); render(); };
+    const openAll = el("button", { type: "button" }, "Open all");
+    const closeAll = el("button", { type: "button" }, "Close all");
+    openAll.addEventListener("click", () => setAll(true));
+    closeAll.addEventListener("click", () => setAll(false));
+    const tools = el("div", { class: "blk-tools" },
+      el("span", {}, (() => {
+        const done = events.filter((ev) => ev.blockade.phase === "done").length;
+        return `${events.length} blockade${events.length === 1 ? "" : "s"}${done ? ` (${done} finished)` : ""} · ⚑ Alliance ones open by themselves`;
+      })()),
+      el("span", {}, openAll, closeAll));
+    list.append(tools);
+    const groups = new Map();
+    for (const ev of events) {
+      const key = dayOf(ev);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(ev);
+    }
+    const today = dayKey(now), tomorrow = dayKey(new Date(now.getTime() + 864e5));
+    for (const [key, evs] of groups) {
+      const rel = key === today ? "Today" : key === tomorrow ? "Tomorrow" : "";
+      const section = el("section", { class: "day" }, el("h2", {}, rel ? el("strong", {}, rel) : null, dateOfKey(key)));
+      for (const ev of evs) section.append(blockadeItem(ev));
+      list.append(section);
+    }
   }
 
   async function load() {
@@ -766,8 +1018,13 @@
     setTimeout(() => (btn.textContent = "Copy calendar link"), 2500);
   });
 
-  load();
-  setInterval(load, 5 * 60 * 1000);
+  // Every 5 minutes, or every minute while a blockade is live (for the score)
+  async function loop() {
+    await load();
+    const live = (data?.blockades || []).some((b) => b.phase === "round" || b.phase === "break");
+    setTimeout(loop, (live ? 1 : 5) * 60 * 1000);
+  }
+  loop();
 })();
 </script>
 </body>

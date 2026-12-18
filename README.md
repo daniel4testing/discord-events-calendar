@@ -13,7 +13,7 @@ There is no server to keep online. Cloudflare runs the Worker when someone opens
 ### The website
 
 - **Voyages tab.** Upcoming crew voyages from Discord, plus other crews' voyages from the Voyager calendar (voyages.alagesia.dev), marked with a "Voyager" tag. Each visitor can switch to **Our crew only**.
-- **Blockades tab.** Blockades taken from the Voyager feed (any of their events whose description starts with "Blockade"), showing attacker ⚔ defender, bid and pay. The link `voyages.ostras.net/#blockades` opens straight on this tab.
+- **Blockades tab.** Blockades from the game's own blockade page for Emerald (`yoweb/blockade/json.wm`), showing attacker ⚔ defender (Brigand Kings with their power), when it starts and when jobbing opens, bid, pay and ship budget. While a blockade is live it shows the round, each flag's **points** and rounds won, refreshed every minute; between rounds, when the next round starts. Finished blockades stay for 12 hours with the winner. **Event blockades are left out.** Blockades from the Voyager feed are ignored. The link `voyages.ostras.net/#blockades` opens straight on this tab.
 - **List or Calendar view.** A switch at the right of the tabs. The calendar shows a month at a time, with dots instead of names on phones. Tapping a day lists its events.
 - **Past months.** On the Voyages tab, the calendar goes back 6 months. Past voyages show as "Sailed", and each month has a summary line (voyages sailed, who posted the most).
 - **Timezone picker.** Times are shown in the visitor's timezone, and they can pick another one.
@@ -24,7 +24,7 @@ There is no server to keep online. Cloudflare runs the Worker when someone opens
 - **Announces new voyages** in the announcement channel and pings the announcement role. Each announcement has a 🔔 **Remind me** button.
 - **Reminds 10 minutes before each crew voyage** in the announcement channel. Tags in the event name pick which roles are pinged (see [Event tags](#event-tags-and-the-roles-they-ping)). No tag means no ping.
 - **DMs** everyone who clicked **Remind me**, 10 minutes before the start.
-- **Blockade alerts.** When our flag or a coalition flag is the attacker or defender in a blockade, it posts an alert **35 minutes before** the start (jobbing opens 30 minutes before). Blockades starting at the same time are grouped into one message. The roles are pinged only on the **first alert of the day**, to avoid spam.
+- **Blockade alerts.** When our flag or a coalition flag (by flag ID, so renames don't matter) is the attacker or defender in a blockade on the game's blockade page, it posts an alert **35 minutes before** the start (jobbing opens 30 minutes before). Event blockades and Brigand Kings never trigger one. Blockades starting at the same time are grouped into one message. The roles are pinged only on the **first alert of the day**, to avoid spam.
 - **Keeps voyage history.** It notes each crew voyage when it finishes and keeps 6 months of them for the calendar.
 - **Registers the slash commands** with Discord whenever they change.
 
@@ -34,7 +34,7 @@ There is no server to keep online. Cloudflare runs the Worker when someone opens
 |---|---|---|
 | `/voyages` | Everyone | Lists the next 5 voyages. Only the person who asked sees the answer. The `show` option switches between our crew, all crews, or blockades. |
 | `/todo add`, `list`, `claim`, `assign`, `unclaim`, `done`, `remove` | Everyone (some actions: managers) | The crew's to-do board. Only works in the to-do channel. |
-| `/notify add`, `list`, `remove` | Managers only | Sets a reminder for another crew's voyage (10 minutes before) or a blockade (35 minutes before). Coalition blockades are already alerted automatically. |
+| `/notify add`, `list`, `remove` | Managers only | Sets a reminder for another crew's voyage (10 minutes before). Coalition blockades are alerted automatically. |
 
 "Managers" means members with the **Administrator** or **Manage Server** permission.
 
@@ -45,7 +45,8 @@ There is no server to keep online. Cloudflare runs the Worker when someone opens
 ```
 public/index.html   the website (one page: list, calendar, tabs, styles)
 src/worker.js       the main entry: website data, calendar feed, announcements, the every-minute schedule
-src/external.js     reads the Voyager calendar feed (other crews' voyages and blockades)
+src/external.js     reads the Voyager calendar feed (other crews' voyages; its blockades are ignored)
+src/blockades.js    reads the game's blockade page on a schedule, keeps the list and live score
 src/reminders.js    10-minute reminders, Remind me DMs, blockade alerts, /notify
 src/todo.js         the /todo board, and where all slash commands arrive and get registered
 src/voyages.js      the /voyages command
@@ -95,6 +96,7 @@ The Worker uses one KV namespace, **voyages-announced**, bound as `ANNOUNCED`. E
 | `remind:sent` | Crew reminders already posted |
 | `dm:<event>:<user>` | One per Remind me click; deleted once the DM is sent |
 | `notify:list` | Reminders set with `/notify` |
+| `blockades:official` | The blockades last read from the game's page (only saved when something changed) |
 | `blockade:alerted` | Blockade alerts already posted |
 | `blockade:last-ping-day` | The day roles were last pinged for blockades |
 | `history:active` | Voyages seen on the last check (to notice when one finishes) |
@@ -128,10 +130,8 @@ To add a tag, copy a line and change the tag and the role ID. A tag can ping sev
 
 ### Coalition flags for blockade alerts
 
-In `src/reminders.js`:
-
-- `WATCH_FLAGS` is the list of flag names, written as they appear in blockade text.
-- `BLOCKADE_PING_ROLES` holds the roles pinged on the day's first alert.
+- In `src/blockades.js`, `WATCH_FLAG_IDS` lists our flag and the coalition's by **flag ID**: the number after `flagid=` in the flag's Yoweb link. To add one, copy a line.
+- In `src/reminders.js`, `BLOCKADE_PING_ROLES` holds the roles pinged on the day's first alert.
 - `PING_DAY_TIMEZONE` sets where "a day" starts and ends (`"UTC"`, or e.g. `"Europe/Lisbon"`).
 
 ### Reminder timing
@@ -166,12 +166,13 @@ These are already done for this server, and are here in case something has to be
 
 ## When something isn't working
 
-- **Look at the logs first:** Cloudflare › your Worker › **Logs**. Every error the bot hits is written there.
+- **Look at the logs first:** Cloudflare › your Worker › **Observability**. Every error the bot hits is written there.
 - **A slash command doesn't show up:** wait a minute after deploying, then press Ctrl+R in Discord. If it's still missing, delete the `todo:commands-version` key in KV.
 - **Reminders post, but nobody gets pinged:** the role isn't mentionable. See Discord setup, step 2.
 - **Someone didn't get their Remind me DM:** they have DMs from server members turned off (Discord privacy settings). The bot skips them.
 - **Discord says the Interactions Endpoint URL is invalid, or commands fail:** check that the latest `src/worker.js` and `src/todo.js` are on GitHub and the deploy succeeded.
-- **Other crews' voyages or blockades are missing:** the Voyager site may be down. The page shows a note when it can't reach them, and they come back by themselves.
+- **Other crews' voyages are missing:** the Voyager site may be down. The page shows a note when it can't reach them, and they come back by themselves.
+- **Blockades are missing or the score is stuck:** the game's blockade page may be down; the last list read is kept, and it's read again on the next check. The page is read on the game's clock (US Pacific): every 10 minutes Thursday to Sunday, every 2 minutes on Friday 10:00–15:00 (declarations), once a day Monday to Wednesday, every minute during a round, and every 5 minutes between rounds.
 - **"429" in the logs:** Discord asked the bot to slow down. Anything skipped is retried on the next minute.
 - **A deploy failed:** open the failed build in Cloudflare (Deployments) and read the build log. It usually points to a file uploaded to the wrong folder.
 
