@@ -2,6 +2,8 @@
 // asked sees the answer, and Discord shows every time in their own timezone.
 
 import { loadExternalEvents } from "./external.js";
+import { loadBlockades, OFFICIAL_PAGE } from "./blockades.js";
+import { fightLine } from "./reminders.js";
 
 const SHOW = 5; // how many voyages to list
 const EPHEMERAL = 64;
@@ -28,6 +30,27 @@ export async function handleVoyages(i, env, loadEvents) {
     const upcoming = (list) => list.filter((ev) => Date.parse(ev.end) > now);
     let events;
 
+    if (show === "blockades") {
+      // From the game's own blockade page (event blockades are already left out)
+      const list = ((await loadBlockades(env))?.blockades || []).filter((b) => b.phase !== "done");
+      const site = env.SITE_URL ? `${env.SITE_URL.replace(/\/$/, "")}/#blockades` : null;
+      if (!list.length) return reply("No blockades on the horizon right now." + (site ? `\nFull schedule: <${site}>` : ""));
+      return {
+        type: 4,
+        data: {
+          embeds: [{
+            title: "⚔️ Next blockades",
+            url: site || OFFICIAL_PAGE,
+            description: list.slice(0, SHOW).map(blockadeEntry).join("\n\n").slice(0, 4000),
+            color: 0x9a3b2c,
+            footer: { text: "Times are shown in your own timezone" },
+          }],
+          allowed_mentions: { parse: [] },
+          flags: EPHEMERAL,
+        },
+      };
+    }
+
     if (show === "ours") {
       events = upcoming((await loadEvents()).events);
     } else {
@@ -35,17 +58,13 @@ export async function handleVoyages(i, env, loadEvents) {
         show === "all" ? loadEvents() : null,
         loadExternalEvents(),
       ]);
-      if (show === "blockades") {
-        events = upcoming(external.events.filter((ev) => ev.blockade));
-      } else {
-        // Skip other crews' copies of a voyage we posted too (same name, same start minute)
-        const same = (ev) => `${ev.name.trim().toLowerCase()}|${ev.start.slice(0, 16)}`;
-        const taken = new Set(ours.events.map(same));
-        events = upcoming([
-          ...ours.events,
-          ...external.events.filter((ev) => !ev.blockade && !taken.has(same(ev))),
-        ]).sort((a, b) => a.start.localeCompare(b.start));
-      }
+      // Skip other crews' copies of a voyage we posted too (same name, same start minute)
+      const same = (ev) => `${ev.name.trim().toLowerCase()}|${ev.start.slice(0, 16)}`;
+      const taken = new Set(ours.events.map(same));
+      events = upcoming([
+        ...ours.events,
+        ...external.events.filter((ev) => !taken.has(same(ev))),
+      ]).sort((a, b) => a.start.localeCompare(b.start));
     }
 
     const title = { ours: "⚓ Next crew voyages", all: "⚓ Next voyages, all crews", blockades: "⚔️ Next blockades" }[show];
@@ -90,15 +109,24 @@ function entry(ev, now) {
   else if (ev.location) head += ` · ${ev.channelId ? `<#${ev.channelId}>` : md(ev.location)}`;
   lines.push(head);
 
-  if (ev.blockade) {
-    const fight = ev.blockade.match(/·\s*([^·]+?)\s+attacking\s+([^·(]+?)\s*(?:\(|·|$)/i);
-    if (fight) lines.push(`${md(fight[1])} ⚔ ${md(fight[2])}`);
-  }
-
   lines.push(live
     ? `🟢 Under way now, started <t:${t}:R>`
     : ev.allDay ? `<t:${t}:D> · all day` : `<t:${t}:F> · <t:${t}:R>`);
   if (!ev.external && ev.interested) lines.push(`${ev.interested} signed on`);
+  return lines.join("\n");
+}
+
+// One blockade: island, who fights, and when (or the score while a round is being played)
+function blockadeEntry(b) {
+  const lines = [`**${md(b.island)}**`, fightLine(b)];
+  const t = b.at ? Math.floor(b.at / 1000) : null;
+  if (b.phase === "round") {
+    lines.push(`🟢 Round ${b.round} under way: ` + b.teams.map((t) => `${md(t.name)} ${t.points.toLocaleString("en-US")} pts (${t.roundsWon} won)`).join(" · "));
+  } else if (b.phase === "break") {
+    lines.push(`⏸️ Between rounds` + (t ? `, next round <t:${t}:R>` : "") + ": " + b.teams.map((t) => `${md(t.name)} ${t.roundsWon}`).join(" · ") + " rounds won");
+  } else if (t) {
+    lines.push(`<t:${t}:F> · <t:${t}:R>`);
+  }
   return lines.join("\n");
 }
 

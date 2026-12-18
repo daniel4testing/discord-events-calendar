@@ -35,3 +35,7 @@ SITE_URL = "https://voyages.ostras.net/"
 
 # The bot token is a secret, NOT stored here. It lives in Cloudflare:
 # Worker > Settings > Variables and Secrets > DISCORD_BOT_TOKEN
+
+# Keeps the error logs (Cloudflare › your Worker › Observability)
+[observability]
+enabled = true

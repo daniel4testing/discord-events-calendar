@@ -2,12 +2,14 @@
 // Scheduled Events from Discord and serves them as JSON (/api/events),
 // as a subscribe-able calendar feed (/calendar.ics), plus the static page.
 // It also answers the crew's /todo slash commands (see todo.js) and adds
-// other crews' public voyages to the page (see external.js).
+// other crews' public voyages to the page (see external.js), and blockades
+// from the game's own blockade page (see blockades.js).
 
 import { handleInteraction, registerTodoCommands } from "./todo.js";
 import { loadExternalEvents } from "./external.js";
 import { sendReminders, remindButton } from "./reminders.js";
 import { recordHistory, getHistoryMonth } from "./history.js";
+import { refreshBlockades, loadBlockades, OFFICIAL_PAGE } from "./blockades.js";
 
 const DISCORD_API = "https://discord.com/api/v10";
 const CACHE_SECONDS = 60; // ask Discord at most once a minute per worker instance
@@ -50,8 +52,12 @@ export default {
 
       if (url.pathname === "/api/events") {
         // Other crews' voyages go to the page only: never into calendar.ics or announcements
-        const external = await loadExternalEvents();
-        return json({ ...data, external: external.events, externalSources: external.sources });
+        const [external, official] = await Promise.all([loadExternalEvents(), loadBlockades(env).catch(() => null)]);
+        return json({
+          ...data, external: external.events, externalSources: external.sources,
+          // Blockades come from the game's own page (event blockades left out)
+          blockades: official?.blockades || [], blockadesCheckedAt: official?.checkedAt ?? null, blockadePage: OFFICIAL_PAGE,
+        });
       }
 
       return new Response(buildIcs(data, url.host), {
@@ -151,8 +157,14 @@ async function everyMinute(env) {
   } catch (err) {
     console.error("Announcements failed:", err);
   }
+  let official = null;
   try {
-    await sendReminders(env, await loadEvents(env), await loadExternalEvents());
+    official = await refreshBlockades(env); // reads the game's blockade page when the schedule says so
+  } catch (err) {
+    console.error("Blockades failed:", err);
+  }
+  try {
+    await sendReminders(env, await loadEvents(env), await loadExternalEvents(), official);
   } catch (err) {
     console.error("Reminders failed:", err);
   }

@@ -93,9 +93,10 @@ export function parseIcs(text, feed, now = Date.now()) {
     const starts = ev.RRULE ? expandRule(s.wall, ev.RRULE.value, lengthMs, now, toUtc) : [s.ms];
     const uid = ev.UID?.value || `${feed.name}-${s.ms}-${ev.SUMMARY?.value || ""}`;
 
-    // Voyager posts blockades as events whose description starts with "Blockade ·"
+    // Voyager also posts blockades (description starting "Blockade ·"): those come from the
+    // game's own blockade page now (blockades.js), so they're left out here
     const description = unescape(ev.DESCRIPTION?.value || "");
-    const blockadeLine = description.split("\n").find((l) => /^[\s"“”']*blockade\b/i.test(l));
+    if (description.split("\n").some((l) => /^[\s"“”']*blockade\b/i.test(l))) continue;
 
     for (const startMs of starts) {
       const endMs = startMs + lengthMs;
@@ -104,7 +105,6 @@ export function parseIcs(text, feed, now = Date.now()) {
         id: `ext:${uid}:${startMs}`,
         name: unescape(ev.SUMMARY?.value || "Untitled voyage"),
         description,
-        blockade: blockadeLine ? blockadeLine.replace(/^[\s"“”']+|[\s"“”']+$/g, "") : null,
         start: new Date(startMs).toISOString(),
         end: new Date(endMs).toISOString(),
         hasEnd: Boolean(ev.DTEND || ev.DURATION),
