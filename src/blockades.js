@@ -65,7 +65,8 @@ export function normalize(json, previous = [], now = Date.now()) {
       id: b.blockadeId,
       island: String(b.island || "Unknown island"),
       phase,
-      round: b.round,
+      // The game counts rounds from 0 (round 0 is the first one): shown as 1, 2, 3
+      round: Number.isFinite(Number(b.round)) && b.round !== null ? Number(b.round) + 1 : null,
       at, // the time of the next change (start, end of round, next round, end)
       start, // when round 1 started (or starts), if known
       liveSince: phase === "round" || phase === "break" ? prev?.liveSince ?? now : null,

@@ -987,16 +987,23 @@
       const res = await fetch("/api/events", { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || `The server answered ${res.status}.`);
+      // Discord hiccup: the blockades (live score) still come; keep the voyages we already have
+      if (!Array.isArray(json.events)) {
+        if (!data) throw new Error(json.eventsError || "The voyage list couldn’t be loaded.");
+        json.events = data.events;
+      }
       data = json;
       historyCache.delete(dayKey(new Date()).slice(0, 7)); // this month gains voyages as they finish
       document.title = data.name;
       $("title").textContent = data.name;
       render();
+      return true;
     } catch (err) {
       if (!data) {
         status.hidden = false;
         status.textContent = `The voyage list couldn’t be loaded. ${err.message}`;
       }
+      return false;
     }
   }
 
@@ -1018,12 +1025,16 @@
     setTimeout(() => (btn.textContent = "Copy calendar link"), 2500);
   });
 
-  // Every 5 minutes, or every minute while a blockade is live (for the score)
+  // Every 5 minutes, or every minute while a blockade is live (for the score);
+  // 20 seconds after a failed try; and right away when the tab is looked at again
+  let timer = null;
   async function loop() {
-    await load();
+    clearTimeout(timer);
+    const ok = await load();
     const live = (data?.blockades || []).some((b) => b.phase === "round" || b.phase === "break");
-    setTimeout(loop, (live ? 1 : 5) * 60 * 1000);
+    timer = setTimeout(loop, !ok ? 20e3 : (live ? 1 : 5) * 60e3);
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loop(); });
   loop();
 })();
 </script>

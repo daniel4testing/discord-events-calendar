@@ -16,6 +16,11 @@ const CACHE_SECONDS = 60; // ask Discord at most once a minute per worker instan
 const DEFAULT_LENGTH_MINUTES = 120; // used when an event has no end time
 
 let memo = { at: 0, data: null };
+// The last good copy from Discord, shared by every copy of the worker in a data centre (Cache API),
+// so a busy page doesn't make each copy ask Discord, and a Discord hiccup still serves the list
+const SHARED_KEY = "https://voyages-cache.internal/discord-events";
+const SHARED_KEEP_SECONDS = 24 * 3600;
+const RETRY_AFTER_FAIL_SECONDS = 15;
 
 export default {
   async fetch(request, env) {
@@ -39,15 +44,15 @@ export default {
     }
 
     if (url.pathname === "/api/events" || url.pathname === "/calendar.ics") {
+      const discordError = "Events couldn't be loaded from Discord. Check the bot token, the server ID, and that the bot is in the server.";
       let data;
       try {
         data = await loadEvents(env);
       } catch (err) {
         console.error(err);
-        return json(
-          { error: "Events couldn't be loaded from Discord. Check the bot token, the server ID, and that the bot is in the server." },
-          502
-        );
+        // The page still gets the blockades (live score) when Discord fails; only the calendar feed stops
+        if (url.pathname !== "/api/events") return json({ error: discordError }, 502);
+        data = { name: env.CALENDAR_NAME || "Voyages", events: null, eventsError: discordError };
       }
 
       if (url.pathname === "/api/events") {
@@ -83,14 +88,38 @@ export default {
 
 async function loadEvents(env) {
   if (memo.data && Date.now() - memo.at < CACHE_SECONDS * 1000) return memo.data;
+  let shared = null;
+  try {
+    const hit = await caches.default.match(SHARED_KEY);
+    if (hit) shared = await hit.json();
+  } catch {}
+  if (shared?.data && Date.now() - shared.at < CACHE_SECONDS * 1000) {
+    memo = shared;
+    return shared.data;
+  }
   try {
     const data = await fetchFromDiscord(env);
-    memo = { at: Date.now(), data };
+    await rememberEvents(data);
     return data;
   } catch (err) {
-    if (memo.data) return memo.data; // Discord hiccup: serve the last good copy
+    // Discord hiccup (often too many requests): serve the last good copy, try Discord again soon
+    const last = [memo, shared].filter((m) => m?.data).sort((a, b) => b.at - a.at)[0];
+    if (last) {
+      console.warn("Discord failed, serving the last good list:", err.message);
+      memo = { at: Date.now() - (CACHE_SECONDS - RETRY_AFTER_FAIL_SECONDS) * 1000, data: last.data };
+      return last.data;
+    }
     throw err;
   }
+}
+
+async function rememberEvents(data) {
+  memo = { at: Date.now(), data };
+  try {
+    await caches.default.put(SHARED_KEY, new Response(JSON.stringify(memo), {
+      headers: { "content-type": "application/json", "cache-control": `public, max-age=${SHARED_KEEP_SECONDS}` },
+    }));
+  } catch {} // no shared cache here (e.g. workers.dev): the per-copy memo still works
 }
 
 async function discord(path, env, options = {}) {
@@ -183,7 +212,7 @@ async function announceNewEvents(env) {
   if (!env.ANNOUNCE_CHANNEL_ID || !env.ANNOUNCED) return; // feature switched off
 
   const data = await fetchFromDiscord(env);
-  memo = { at: Date.now(), data }; // the website gets the fresh list too
+  await rememberEvents(data); // the website gets the fresh list too
 
   const currentIds = data.events.map((e) => e.id);
   const stored = await env.ANNOUNCED.get("announced", "json");
@@ -313,6 +342,6 @@ function fold(line) {
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 }
