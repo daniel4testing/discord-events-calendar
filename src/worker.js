@@ -20,7 +20,10 @@ let memo = { at: 0, data: null };
 // so a busy page doesn't make each copy ask Discord, and a Discord hiccup still serves the list
 const SHARED_KEY = "https://voyages-cache.internal/discord-events";
 const SHARED_KEEP_SECONDS = 24 * 3600;
-const RETRY_AFTER_FAIL_SECONDS = 15;
+// The copy of Discord's list that the every-minute job keeps in KV, for every other reader
+const COPY_KEY = "discord-events-copy";
+let lastCopySig = null;
+const MAX_WAIT_SECONDS = 15; // on a 429, wait this long at most and try once more
 
 export default {
   async fetch(request, env) {
@@ -86,6 +89,10 @@ export default {
   },
 };
 
+// Only the every-minute job asks Discord for the list (announceNewEvents). Everyone else
+// (the page, calendar.ics, /voyages, reminders) reads the copy it saves, so the number of
+// calls to Discord stays the same however many people have the page open.
+// Discord's event list allows about one call every few seconds; two callers at once got 429s.
 async function loadEvents(env) {
   if (memo.data && Date.now() - memo.at < CACHE_SECONDS * 1000) return memo.data;
   let shared = null;
@@ -97,29 +104,45 @@ async function loadEvents(env) {
     memo = shared;
     return shared.data;
   }
+  // The copy the every-minute job keeps in KV (rewritten only when the list changes)
+  let saved = null;
   try {
-    const data = await fetchFromDiscord(env);
-    await rememberEvents(data);
-    return data;
-  } catch (err) {
-    // Discord hiccup (often too many requests): serve the last good copy, try Discord again soon
-    const last = [memo, shared].filter((m) => m?.data).sort((a, b) => b.at - a.at)[0];
-    if (last) {
-      console.warn("Discord failed, serving the last good list:", err.message);
-      memo = { at: Date.now() - (CACHE_SECONDS - RETRY_AFTER_FAIL_SECONDS) * 1000, data: last.data };
-      return last.data;
-    }
-    throw err;
+    saved = env.ANNOUNCED ? await env.ANNOUNCED.get(COPY_KEY, "json") : null;
+  } catch {}
+  const best = [memo, shared, saved].filter((m) => m?.data).sort((a, b) => b.at - a.at)[0];
+  if (best) {
+    memo = { at: Date.now(), data: best.data }; // check again in a minute
+    return best.data;
   }
+  // No copy anywhere yet (first run): ask Discord once ourselves
+  const data = await fetchFromDiscord(env);
+  await rememberEvents(data);
+  return data;
 }
 
-async function rememberEvents(data) {
+async function rememberEvents(data, env = null) {
   memo = { at: Date.now(), data };
   try {
     await caches.default.put(SHARED_KEY, new Response(JSON.stringify(memo), {
       headers: { "content-type": "application/json", "cache-control": `public, max-age=${SHARED_KEEP_SECONDS}` },
     }));
   } catch {} // no shared cache here (e.g. workers.dev): the per-copy memo still works
+  if (!env?.ANNOUNCED) return;
+  // KV allows ~1,000 writes a day, so only write when something on the list changed
+  const { updated, ...rest } = data;
+  const sig = JSON.stringify(rest);
+  if (sig === lastCopySig) return;
+  try {
+    const old = await env.ANNOUNCED.get(COPY_KEY, "json");
+    if (old?.data) {
+      const { updated: _u, ...oldRest } = old.data;
+      if (JSON.stringify(oldRest) === sig) { lastCopySig = sig; return; }
+    }
+    await env.ANNOUNCED.put(COPY_KEY, JSON.stringify(memo));
+    lastCopySig = sig;
+  } catch (err) {
+    console.error("Couldn't save the copy of the voyage list:", err);
+  }
 }
 
 async function discord(path, env, options = {}) {
@@ -132,6 +155,17 @@ async function discord(path, env, options = {}) {
     },
     ...(options.body ? { body: JSON.stringify(options.body) } : {}),
   });
+  if (res.status === 429 && !options.retried) {
+    // Too many requests: Discord says how long to wait (usually a few seconds). Wait, then try once more
+    const body = await res.json().catch(() => ({}));
+    const wait = Number(body.retry_after ?? res.headers.get("retry-after") ?? 1);
+    if (wait <= MAX_WAIT_SECONDS) {
+      console.warn(`Discord ${path} asked to wait ${wait}s; trying again after that`);
+      await new Promise((r) => setTimeout(r, Math.ceil(wait * 1000) + 250));
+      return discord(path, env, { ...options, retried: true });
+    }
+    throw new Error(`Discord ${path} returned 429: ${JSON.stringify(body)}`);
+  }
   if (!res.ok) throw new Error(`Discord ${path} returned ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -209,10 +243,10 @@ async function everyMinute(env) {
 // Posts a message in ANNOUNCE_CHANNEL_ID for every event the bot hasn't announced yet.
 // The IDs already announced are kept in the ANNOUNCED KV namespace.
 async function announceNewEvents(env) {
-  if (!env.ANNOUNCE_CHANNEL_ID || !env.ANNOUNCED) return; // feature switched off
-
+  // Always refresh the list (the website, /voyages and reminders read this copy), even with announcements off
   const data = await fetchFromDiscord(env);
-  await rememberEvents(data); // the website gets the fresh list too
+  await rememberEvents(data, env);
+  if (!env.ANNOUNCE_CHANNEL_ID || !env.ANNOUNCED) return; // announcements switched off
 
   const currentIds = data.events.map((e) => e.id);
   const stored = await env.ANNOUNCED.get("announced", "json");
