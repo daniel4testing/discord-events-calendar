@@ -94,7 +94,7 @@ export default {
 // calls to Discord stays the same however many people have the page open.
 // Discord's event list allows about one call every few seconds; two callers at once got 429s.
 async function loadEvents(env) {
-  if (memo.data && Date.now() - memo.at < CACHE_SECONDS * 1000) return memo.data;
+  if (memo.data && Date.now() - (memo.checked || memo.at) < CACHE_SECONDS * 1000) return memo.data;
   let shared = null;
   try {
     const hit = await caches.default.match(SHARED_KEY);
@@ -111,7 +111,8 @@ async function loadEvents(env) {
   } catch {}
   const best = [memo, shared, saved].filter((m) => m?.data).sort((a, b) => b.at - a.at)[0];
   if (best) {
-    memo = { at: Date.now(), data: best.data }; // check again in a minute
+    // Keep the copy's own time (so a newer copy always wins); look again in a minute
+    memo = { at: best.at, data: best.data, checked: Date.now() };
     return best.data;
   }
   // No copy anywhere yet (first run): ask Discord once ourselves
@@ -179,12 +180,20 @@ async function fetchFromDiscord(env) {
 
   const channelNames = new Map(channels.map((c) => [c.id, c.name]));
 
-  const list = events
-    .filter((e) => e.status === 1 || e.status === 2) // 1 = scheduled, 2 = live now
+  const active = events.filter((e) => e.status === 1 || e.status === 2); // 1 = scheduled, 2 = live now
+  const list = active
     .map((e) => {
-      const start = new Date(e.scheduled_start_time).toISOString();
-      const end = e.scheduled_end_time
-        ? new Date(e.scheduled_end_time).toISOString()
+      // A recurring event keeps its series: cancelling or moving one date only adds an "exception".
+      // The exception's id is a snowflake holding that date's original start time.
+      const exception = (e.guild_scheduled_event_exceptions || []).find(
+        (x) => snowflakeTime(x.event_exception_id) === Date.parse(e.scheduled_start_time)
+      );
+      if (exception?.is_canceled) return null; // this date was cancelled in Discord
+      const startRaw = exception?.scheduled_start_time || e.scheduled_start_time; // moved to another time
+      const endRaw = exception?.scheduled_start_time ? exception.scheduled_end_time : e.scheduled_end_time;
+      const start = new Date(startRaw).toISOString();
+      const end = endRaw
+        ? new Date(endRaw).toISOString()
         : new Date(Date.parse(start) + DEFAULT_LENGTH_MINUTES * 60000).toISOString();
 
       let location = "";
@@ -198,7 +207,7 @@ async function fetchFromDiscord(env) {
         description: e.description || "",
         start,
         end,
-        hasEnd: Boolean(e.scheduled_end_time),
+        hasEnd: Boolean(endRaw),
         live: e.status === 2,
         location,
         channelId: e.channel_id || null,
@@ -209,9 +218,20 @@ async function fetchFromDiscord(env) {
         image: e.image ? `https://cdn.discordapp.com/guild-events/${e.id}/${e.image}.png?size=512` : null,
       };
     })
+    .filter(Boolean)
     .sort((a, b) => a.start.localeCompare(b.start));
 
-  return { name: env.CALENDAR_NAME || "Voyages", updated: new Date().toISOString(), events: list };
+  // ids: every active event, cancelled dates included, so a series isn't announced again later
+  return { name: env.CALENDAR_NAME || "Voyages", updated: new Date().toISOString(), events: list, ids: active.map((e) => e.id) };
+}
+
+// Discord ids carry their creation time: milliseconds since 2015-01-01
+function snowflakeTime(id) {
+  try {
+    return Number((BigInt(id) >> 22n) + 1420070400000n);
+  } catch {
+    return NaN;
+  }
 }
 
 async function everyMinute(env) {
@@ -248,7 +268,7 @@ async function announceNewEvents(env) {
   await rememberEvents(data, env);
   if (!env.ANNOUNCE_CHANNEL_ID || !env.ANNOUNCED) return; // announcements switched off
 
-  const currentIds = data.events.map((e) => e.id);
+  const currentIds = data.ids || data.events.map((e) => e.id);
   const stored = await env.ANNOUNCED.get("announced", "json");
 
   // Very first run: remember what already exists instead of announcing all of it at once
